@@ -5,7 +5,7 @@ import java.util.*;
 /** Мини-бой для проверки: рисует атаки в картинку 1600x720 и считает попадания. Физика независима от планировщика. */
 public class Sim {
     static final int W = 1600, H = 720;
-    static class Ob { float x, y, w, h, vx, vy; int col; float from = 0, to = 99; boolean plat, harmless; }
+    static class Ob { float x, y, w, h, vx, vy; int col; float from = 0, to = 99; boolean plat, harmless, over; float ex, ey; }
     static final int WH = 0xFFFFFF, CY = 0x00A2E8, OR = 0xFF9A22, GR = 0x00B000;
 
     byte[] px = new byte[W * H * 4];
@@ -39,9 +39,9 @@ public class Sim {
         rect(33, 60, 52, 210, 0x800000);
         for (Ob o : obs) if (t >= o.from && t < o.to) {
             if (o.plat) { Ob q = new Ob(); q.x = o.x; q.w = o.w; q.y = o.y; q.h = 3; q.col = GR; clip(q); q.y += 5; q.h = 4; q.col = WH; clip(q); }
-            else if (o.harmless) { float X = bx + o.x, Y = by + o.y; rect(X, Y, X + o.w, Y + o.h, o.col);
+            else if (o.harmless) { float in = Math.max(0, 1 - (t - o.from) / .45f); float X = bx + o.x + o.ex * in * in, Y = by + o.y + o.ey * in * in; if (o.w == 86) rect(X, Y, X + o.w, Y + o.h, o.col); else for (int q = 0; q < 16; q++) { float c1 = (q + .5f) / 8 - 1, hw = (float) Math.sqrt(1 - c1 * c1) * (q % 2 == 0 ? .5f : .42f); rect(X + o.w * (.5f - hw), Y + o.h * q / 16, X + o.w * (.5f + hw), Y + o.h * (q + 1) / 16, o.col); }
                 rect(X + o.w * .2f, Y + o.h * .25f, X + o.w * .4f, Y + o.h * .5f, 0); rect(X + o.w * .6f, Y + o.h * .25f, X + o.w * .8f, Y + o.h * .5f, 0); }
-            else clip(o);
+            else if (!o.over) clip(o);
         }
         int c = blue ? 0x003CFF : 0xFF0000;
         for (int j = 0; j < 7; j++) for (int i = 0; i < 7; i++) {
@@ -52,13 +52,15 @@ public class Sim {
             char ch = grav == 1 ? HEART[6 - i].charAt(j) : grav == 2 ? HEART[6 - j].charAt(i) : grav == 3 ? HEART[i].charAt(j) : HEART[j].charAt(i);
             if (ch == '1') { float s = 16 / 7f; rect(bx + x - 8 + i * s, by + y - 8 + j * s, bx + x - 8 + (i + 1) * s, by + y - 8 + (j + 1) * s, c); }
         }
+        for (Ob o : obs) if (o.over && t >= o.from && t < o.to) clip(o);
         Frame f = new Frame();
         f.data = px.clone(); f.w = W; f.h = H; f.rowStride = W * 4; f.pixelStride = 4;
         return f;
     }
 
-    int hits; float hitT;
+    int hits; float hitT; static StringBuilder where;
     void tick(float t, int k) { // 60 раз в секунду
+        while (!evs.isEmpty() && evs.get(0).t <= t) { Ev e = evs.remove(0); blue = e.blue; grav = e.grav; v = blue ? -12 : 0; ground = false; }
         float dt = 0.5f, ox = x, oy = y;
         for (Ob o : obs) if (t >= o.from) { o.x += o.vx / 60; o.y += o.vy / 60; }
         int lx = ((k & 2) != 0 ? 1 : 0) - ((k & 1) != 0 ? 1 : 0), ly = ((k & 8) != 0 ? 1 : 0) - ((k & 4) != 0 ? 1 : 0);
@@ -96,7 +98,7 @@ public class Sim {
             if (o.plat || o.harmless || t < o.from || t >= o.to) continue;
             if (o.col == CY && !moved || o.col == OR && moved) continue;
             if (x + 5 > o.x && x - 5 < o.x + o.w && y + 5 > o.y && y - 5 < o.y + o.h) {
-                if (t - hitT > 0.5f) { hits++; hitT = t; }
+                if (t - hitT > 0.5f) { hits++; hitT = t; if (where != null) where.append(String.format(" %.1f", t)); }
                 break;
             }
         }
@@ -108,7 +110,14 @@ public class Sim {
     void box(float w, float h) { bw = w; bh = h; bx = 320 - w / 2; by = 390 - h; x = w / 2; y = h / 2; }
 
     static final String[] NAMES = {"красное: ряды костей с дырками", "красное: бластеры с боков", "синее: прыжки в дырки", "синее: голубая+белая кость",
-            "синее вбок: гравитация вправо", "синее вверх: гравитация вверх", "платформы над костями", "красное: голубые/оранжевые лучи", "красное: встречные стены + бластеры", "ТВОЯ АТАКА: встречные кости, дырка 22", "то же быстрее", "то же сверху (вверх ногами)"};
+            "синее вбок: гравитация вправо", "синее вверх: гравитация вверх", "платформы над костями", "красное: голубые/оранжевые лучи", "красное: встречные стены + бластеры", "ТВОЯ АТАКА: встречные кости, дырка 22", "то же быстрее", "то же сверху (вверх ногами)", "ВСТУПЛЕНИЕ целиком (17 с)"};
+    static class Ev { float t; int grav; boolean blue; }
+    List<Ev> evs = new ArrayList<>();
+    void ev(float t, boolean b, int g) { Ev e = new Ev(); e.t = t; e.blue = b; e.grav = g; evs.add(e); }
+    void blaster(float t, float fire, float len, float x, float y, float w, float h, float ex, float ey, float lx, float ly, float lw, float lh) {
+        Ob b = add(x, y, w, h, 0, 0, WH); b.harmless = true; b.from = t; b.to = t + fire + len; b.ex = ex; b.ey = ey;
+        Ob l = add(lx, ly, lw, lh, 0, 0, 0xF0F0F0); l.over = true; l.from = t + fire; l.to = t + fire + len;
+    }
 
     void setup(int a, Random r) {
         hitT = -9; hits = 0; dur = 8;
@@ -138,6 +147,19 @@ public class Sim {
                 for (int i = 0; i < 9; i++) for (int d = -1; d <= 1; d += 2) { float st = 121 - d * (121 + 20 + i * 100 + sp * .8f);
                     float t0 = inv ? 0 : 112, t1 = inv ? 18 : 130, b0 = inv ? 40 : 0, b1 = inv ? 130 : 90;
                     add(st - 5, t0, 10, t1 - t0, d * sp, 0, WH); add(st - 5, b0, 10, b1 - b0, d * sp, 0, WH); } } break;
+            case 12: box(174, 175); dur = 17.5f;
+                Ob bub = add(235, -145, 86, 108, 0, 0, WH); bub.harmless = true; bub.from = .3f; bub.to = 1.4f;
+                blaster(1.2f, .75f, .5f, 65, -90, 44, 57, 0, -150, 75, 0, 25, 175); blaster(1.2f, .75f, .5f, -90, 65, 57, 44, -150, 0, 0, 75, 174, 25);
+                blaster(2.4f, .75f, .5f, -5, -90, 44, 57, 0, -150, 0, 0, 38, 175); blaster(2.4f, .75f, .5f, 135, 200, 44, 57, 0, 150, 136, 0, 38, 175);
+                blaster(2.4f, .75f, .5f, -90, -5, 57, 44, -150, 0, 0, 0, 174, 38); blaster(2.4f, .75f, .5f, 200, 135, 57, 44, 150, 0, 0, 137, 174, 38);
+                ev(3.9f, true, 3); ev(4.4f, true, 2);
+                Ob cy = add(180, 0, 10, 175, -200, 0, CY); cy.from = 4.7f;
+                for (int i = 0; i < 23; i++) { Ob o = add(178 + i * 12, 0, 10, 26 + 46 * (float) Math.sin(Math.PI * i / 22), -270, 0, WH); o.from = 5.6f; }
+                ev(7.6f, false, 0);
+                blaster(7.7f, .75f, .5f, 246, 125, 100, 80, 200, 0, 0, 118, 174, 57);
+                for (int i = 0; i < 30; i++) { float c = 95 + 42 * (float) Math.sin(i * .28f + r.nextInt(7)*0), x0 = 180 + i * 24; Ob o = add(x0, 0, 7, c - 34, -150, 0, WH); o.from = 9; o = add(x0, c + 34, 7, 175, -150, 0, WH); o.from = 9; }
+                blaster(15f, .9f, .7f, -170, 20, 150, 135, -250, 0, 0, 24, 174, 127); blaster(15f, .9f, .7f, 194, 20, 150, 135, 250, 0, 0, 24, 174, 127);
+                break;
         }
     }
     void case1(Random r, float every) {

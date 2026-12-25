@@ -20,6 +20,8 @@ final class Planner {
     float danger;
     /** Если план - короткий прыжок с земли: сколько шагов держать кнопку, иначе 0. */
     int hop;
+    /** Сколько вариантов держать в уме; на слабом телефоне меньше. */
+    int width = 400;
 
     Planner(Physics p) { ph = p; }
 
@@ -115,6 +117,8 @@ final class Planner {
                 any[kind][k] = true;
             }
         }
+        fence(s, true);
+        fence(s, false);
         for (float[] b : s.beams) {
             int kind = b[6] == Comp.WHITE ? 3 : (int) b[6] - 1;
             for (int k = 0; k < T; k++) {
@@ -143,6 +147,49 @@ final class Planner {
             }
     }
 
+    /** Если кости въезжают ровным забором, он почти наверняка продолжается и за краем рамки. */
+    private void fence(Scene s, boolean floor) {
+        List<Comp> f = new ArrayList<>();
+        for (Comp c : s.comps)
+            if (c.type == Comp.WHITE && c.known && Math.abs(c.vx) > 20 && Math.abs(c.vy) < 15 && c.w() <= 9
+                    && (floor ? c.y1 >= h - 2 && c.y0 > 2 : c.y0 <= 1 && c.y1 < h - 3)) f.add(c);
+        if (f.size() < 3) return;
+        float v = f.get(0).vx;
+        for (Comp c : f) if (c.vx * v < 0) return;
+        boolean left = v < 0;
+        // сначала самая свежая, у края
+        f.sort((a, b) -> left ? b.x0 - a.x0 : a.x1 - b.x1);
+        int i = 0;
+        Comp z = f.get(0);
+        if (z.x0 <= 0 || z.x1 >= w - 1) i = 1; // ещё не въехала целиком
+        if (f.size() < i + 2) return;
+        Comp a = f.get(i), b = f.get(i + 1);
+        float gap = Math.abs(a.x0 - b.x0);
+        if (gap < 4 || gap > 40) return;
+        if (f.size() > i + 2 && Math.abs(Math.abs(b.x0 - f.get(i + 2).x0) - gap) > 2) return;
+        // край уже должен был показать следующую кость, а её нет - забор кончился
+        float toEdge = left ? w - a.x1 : a.x0;
+        if (toEdge > gap + 3) return;
+        int far = Math.min(f.size() - 1, i + 3);
+        float ha = floor ? a.y0 : a.y1, hf = floor ? f.get(far).y0 : f.get(far).y1;
+        float slope = far > i ? (ha - hf) / (far - i) : 0;
+        int count = (int) (Math.abs(v) * (lat + T * Physics.DT) / gap) + 1;
+        for (int n = 1; n <= count; n++) {
+            // наклон со временем выдыхается: дальше четырёх костей не продолжаем
+            float edge = ha + slope * Math.min(n, 4);
+            edge = floor ? Math.max(h * 0.4f, edge) : Math.min(h * 0.6f, edge);
+            for (int k = 0; k < T; k++) {
+                float x = (left ? a.x0 + gap * n : a.x0 - gap * n) + v * (lat + k * Physics.DT);
+                if (x > w || x + 5 < 0) continue;
+                // видимые кости и так нарисованы, а эта ещё за краем
+                int from = Math.round(x), y0 = floor ? Math.round(edge) : 0, y1 = floor ? h - 1 : Math.round(edge);
+                for (int y = y0; y <= y1; y++)
+                    for (int e = 0; e < 5; e++) put(sum[3][k], from + e, y);
+                any[3][k] = true;
+            }
+        }
+    }
+
     private void put(int[] a, int x, int y) {
         if (x >= 0 && y >= 0 && x < w && y < h) a[(y + 1) * (w + 1) + x + 1] = 1;
     }
@@ -166,7 +213,7 @@ final class Planner {
         }
         if (touch(3, k, x, y, 5)) c += touch(3, k, x, y, 3) ? 45 : 5;
         if (moving) {
-            if (touch(1, k, x, y, 5)) c += touch(1, k, x, y, 4) ? 100 : 3;
+            if (touch(1, k, x, y, 8)) c += touch(1, k, x, y, 5) ? 100 : 15;
         } else if (touch(2, k, x, y, 4)) c += 100;
         // у самой стенки опасно: оттуда может вылететь новая кость
         float e = Math.min(x, w - x);
@@ -189,10 +236,12 @@ final class Planner {
         int nx = (int) (w / sp) + 3, ny = (int) (h / sp) + 3;
         int ix = (int) (x / sp), iy = (int) (y / sp);
         float ox = x - ix * sp, oy = y - iy * sp;
+        float wait = s.comps.isEmpty() && w < 110 && h > 60 ? 15 : 0;
         float[] next = new float[nx * ny], cur = new float[nx * ny];
         for (int j = 0; j < ny; j++)
             for (int i = 0; i < nx; i++) {
-                float dx = ox + i * sp - w / 2f, dy = oy + j * sp - h * 0.55f;
+                // пусто - ждём чуть выше и левее середины: через саму середину первым делом бьёт крест
+                float dx = ox + i * sp - w / 2f + wait, dy = oy + j * sp - h * 0.5f + wait;
                 next[j * nx + i] = 0.03f * (Math.abs(dx) + Math.abs(dy));
             }
         float bestC = 1e9f;
@@ -206,7 +255,9 @@ final class Planner {
                         cur[j * nx + i] = 1e6f;
                         if (k > 0) continue;
                     }
-                    float still = cost(k, px, py, false), move = cost(k, px, py, true), m = 1e9f;
+                    // каждый лишний миг не на своём месте чуть-чуть стоит, иначе бот вечно откладывает
+                    float away = 0.004f * (Math.abs(px - w / 2f + wait) + Math.abs(py - h * 0.5f + wait));
+                    float still = cost(k, px, py, false) + away, move = cost(k, px, py, true) + away, m = 1e9f;
                     for (int dy = -1; dy <= 1; dy++)
                         for (int dx = -1; dx <= 1; dx++) {
                             int a = i + dx, b = j + dy;
@@ -311,9 +362,9 @@ final class Planner {
         List<St> cur = new ArrayList<>();
         for (int m = 0; m <= layers; m++) {
             cur = new ArrayList<>(maps.get(m).values());
-            if (cur.size() > 400) {
+            if (cur.size() > width) {
                 cur.sort((p, q) -> Float.compare(p.c, q.c));
-                cur = new ArrayList<>(cur.subList(0, 400));
+                cur = new ArrayList<>(cur.subList(0, width));
             }
             if (m == layers) break;
             int mac = m < fine ? 1 : 2, k = m < fine ? m : fine + (m - fine) * 2;

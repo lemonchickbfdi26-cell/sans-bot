@@ -3,6 +3,7 @@ package com.leon.sansbot;
 import android.accessibilityservice.AccessibilityService;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -118,6 +119,14 @@ public class BotService extends AccessibilityService {
         Button cal = btn("⚙ Кнопки");
         cal.setOnClickListener(v -> calibrate());
         panel.addView(cal);
+        Button send = btn("📤 Запись");
+        send.setOnClickListener(v -> {
+            if (running) {
+                shareAfter = true;
+                stopBot();
+            } else share();
+        });
+        panel.addView(send);
         info = new TextView(this);
         info.setTextColor(Color.LTGRAY);
         info.setTextSize(10);
@@ -203,6 +212,9 @@ public class BotService extends AccessibilityService {
                 seq = f.seq;
                 lastFrame = now;
                 int k = brain.step(f, now);
+                long spent = SystemClock.uptimeMillis() - now;
+                if (spent > 24) brain.planner.width = Math.max(140, brain.planner.width - 20);
+                else if (spent < 14) brain.planner.width = Math.min(400, brain.planner.width + 5);
                 if (!running) break;
                 if (brain.tap > 0) keys.tap(k, brain.jumpKey, brain.tap);
                 else if (!brain.committed) keys.set(k);
@@ -226,11 +238,34 @@ public class BotService extends AccessibilityService {
         } finally {
             keys.set(0);
             saveLog();
+            if (shareAfter) ui.postDelayed(this::share, 400);
         }
     }
 
     private final StringBuilder log = new StringBuilder();
     private int lastCancels;
+    private volatile boolean shareAfter;
+    private volatile Uri lastLog;
+
+    /** Открывает обычное окно «Поделиться» с последней записью боя. */
+    private void share() {
+        shareAfter = false;
+        if (lastLog == null) {
+            info.setText("Записи пока нет: сначала бой с ▶");
+            return;
+        }
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_STREAM, lastLog);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        Intent c = Intent.createChooser(i, "Запись боя");
+        c.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(c);
+        } catch (RuntimeException e) {
+            info.setText("Файл лежит в Загрузках");
+        }
+    }
 
     /** Одна строка на кадр: где сердце и кости и что нажал бот. Картинок и звука в записи нет. */
     private void record(long now, int k) {
@@ -276,6 +311,7 @@ public class BotService extends AccessibilityService {
             try (OutputStream o = getContentResolver().openOutputStream(u)) {
                 o.write(d);
             }
+            lastLog = u;
             msg = "Запись боя в Загрузках:\n" + name;
         } catch (Exception e) {
             msg = "Запись не сохранилась: " + e;

@@ -50,6 +50,11 @@ final class Tracker {
         for (Comp b : s.blasters) {
             // то, что висело на экране с самого начала хода, - надписи, а не бластеры
             if (b.born - firstSeen < 120) continue;
+            // пока летит и крутится, неизвестно, куда он встанет
+            if (b.hn < 3) continue;
+            float dt = (b.ht[b.hn - 1] - b.ht[b.hn - 3]) / 1000f;
+            float go = Math.abs(b.hx[b.hn - 1] - b.hx[b.hn - 3]) + Math.abs(b.hy[b.hn - 1] - b.hy[b.hn - 3]);
+            if (dt <= 0 || go / dt > 45) continue;
             addBeam(s, b, now);
         }
     }
@@ -96,22 +101,18 @@ final class Tracker {
 
     private static void addBeam(Scene s, Comp b, long now) {
         float cx = (b.x0 + b.x1) / 2f, cy = (b.y0 + b.y1) / 2f;
-        float vx = b.vx * 0.12f, vy = b.vy * 0.12f;
-        cx += vx;
-        cy += vy;
         float start = Math.max(0f, 0.35f - (now - b.born) / 1000f);
         boolean inX = cx > -6 && cx < s.w + 6, inY = cy > -6 && cy < s.h + 6;
         float dx, dy, half;
         if (inY && !inX) {
             dx = cx < 0 ? 1 : -1; dy = 0;
-            half = b.h() * 0.40f;
+            half = b.h() * (b.h() > 50 ? 0.47f : 0.40f);
         } else if (inX && !inY) {
             dx = 0; dy = cy < 0 ? 1 : -1;
-            half = b.w() * 0.40f;
+            half = b.w() * (b.w() > 50 ? 0.47f : 0.40f);
         } else {
-            // диагональный: целится примерно туда, где было сердце
-            if (b.hn == 0 || !s.hasSoul) return;
-            dx = s.sx - cx; dy = s.sy - cy;
+            // угловой: стреляет через середину рамки
+            dx = s.w / 2f - cx; dy = s.h / 2f - cy;
             float l = (float) Math.hypot(dx, dy);
             if (l < 1) return;
             dx /= l; dy /= l;
@@ -122,6 +123,7 @@ final class Tracker {
 
     private static void match(List<Comp> old, List<Comp> cur, long now, int w, int h, boolean clip) {
         boolean[] used = new boolean[old.size()];
+        float group = clip ? groupShift(old, cur, w, h) : Float.NaN;
         for (Comp c : cur) {
             int bi = -1;
             float bd = 13;
@@ -130,9 +132,11 @@ final class Tracker {
                 if (used[i] || o.type != c.type) continue;
                 float dt = o.hn == 0 ? 0 : (now - o.ht[o.hn - 1]) / 1000f;
                 float px = o.known ? o.vx * dt : 0, py = o.known ? o.vy * dt : 0;
+                if (o.hn < 4 && !Float.isNaN(group)) px = group;
                 float dl = Math.abs(c.x0 - o.x0 - px), dr = Math.abs(c.x1 - o.x1 - px);
                 float du = Math.abs(c.y0 - o.y0 - py), dd = Math.abs(c.y1 - o.y1 - py);
-                float d = Math.min(dl, dr) + Math.min(du, dd) + 0.3f * (Math.max(dl, dr) + Math.max(du, dd));
+                float fy = clip ? Math.abs(freeDiff(o.y0, o.y1, c.y0, c.y1, h) - py) : 0;
+                float d = Math.min(dl, dr) + Math.min(du, dd) + 0.5f * fy + 0.3f * (Math.max(dl, dr) + Math.max(du, dd));
                 if (d < bd) {
                     bd = d;
                     bi = i;
@@ -164,6 +168,45 @@ final class Tracker {
                 c.known = true;
             }
         }
+    }
+
+    /** Насколько отличается незажатый стенкой край. */
+    private static float freeDiff(int oa, int ob, int a, int b, int size) {
+        return shift(oa, ob, a, b, size, true);
+    }
+
+    /**
+     * Частый забор одинаковых костей: за кадр он уезжает почти на свой шаг, и по одной кости не понять, куда.
+     * Поэтому сдвигаем весь забор целиком и смотрим, когда совпадут и места, и высоты.
+     */
+    private static float groupShift(List<Comp> old, List<Comp> cur, int w, int h) {
+        if (cur.size() < 5 || old.size() < 5) return Float.NaN;
+        float best = 1e9f, at = 0;
+        for (int dx = -12; dx <= 12; dx++) {
+            float sum = 0;
+            int n = 0;
+            for (Comp c : cur) {
+                if (c.x0 <= 0 || c.x1 >= w - 1 || c.type == Comp.PLATFORM) continue;
+                // кость могла только что появиться у края - её не с чем сравнить
+                if (c.x0 - dx < 2 || c.x1 - dx > w - 3) continue;
+                float b = 6;
+                for (Comp o : old) {
+                    if (o.type != c.type) continue;
+                    float e = Math.min(Math.abs(c.x0 - o.x0 - dx), Math.abs(c.x1 - o.x1 - dx))
+                            + Math.abs(freeDiff(o.y0, o.y1, c.y0, c.y1, h));
+                    if (e < b) b = e;
+                }
+                sum += b;
+                n++;
+            }
+            if (n < 4) continue;
+            sum = sum / n + Math.abs(dx) * 0.005f;
+            if (sum < best) {
+                best = sum;
+                at = dx;
+            }
+        }
+        return best < 1.3f ? at : Float.NaN;
     }
 
     private static float free(int a, int b, int size, boolean clip) {

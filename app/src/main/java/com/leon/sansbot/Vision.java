@@ -17,7 +17,8 @@ final class Vision {
     static int classify(int c) {
         int r = c >> 16 & 255, gr = c >> 8 & 255, b = c & 255;
         if (Math.max(r, Math.max(gr, b)) < 95) return NONE;
-        if (r > 175 && gr > 175 && b > 175) return WHITE;
+        // белое в игре - ровно серое; оттенки бывают только у посторонних окошек
+        if (r > 175 && gr > 175 && b > 175 && Math.max(r, Math.max(gr, b)) - Math.min(r, Math.min(gr, b)) <= 14) return WHITE;
         if (r > 85 && gr < r * 0.33f && b < r * 0.33f) return SRED;
         if (b > 110 && r < 70 && gr < b * 0.52f) return SBLUE;
         if (b > 150 && gr > 120 && r < 150 && b - r > 70) return CYAN;
@@ -210,8 +211,22 @@ final class Vision {
         }
     }
 
+    /** Ровный прямой край сверху и снизу бывает у рамок и кнопок, у бластера - никогда. */
+    private static boolean framed(Comp c) {
+        int top = 0, bot = 0;
+        for (int k = 0; k < c.n; k++) {
+            if (c.ys[k] <= c.y0 + 1) top++;
+            if (c.ys[k] >= c.y1 - 1) bot++;
+        }
+        return top > c.w() * 1.2f && bot > c.w() * 1.2f || Math.max(top, bot) > c.w() * 1.6f;
+    }
+
+    static final float MAX_DENS = 0.75f;
+
     private void findBlasters(Scene s, long now) {
-        int ax = Math.max(0, s.bx - 150), bx = Math.min(gw - 1, s.bx + s.w + 150);
+        // рамка стоит посередине картинки игры, её ширина 320 клеток; дальше - чужое
+        int mid = s.bx + s.w / 2, ax = Math.max(0, mid - 160), bx = Math.min(gw - 1, mid + 160);
+        List<Comp> parts = new ArrayList<>();
         // рамку и её содержимое не трогаем
         for (int y = s.by - 4; y <= s.by + s.h + 3; y++)
             for (int x = s.bx - 4; x <= s.bx + s.w + 3; x++)
@@ -221,11 +236,32 @@ final class Vision {
                 int i = y * gw + x, t = g[i];
                 if ((t != WHITE && t != CYAN && t != ORANGE) || mark[i] == stamp) continue;
                 Comp c = fill(x, y, ax, 0, bx, gh - 1, s.bx, s.by);
-                if (c.w() < 13 || c.h() < 13 || c.w() > 62 || c.h() > 62) continue;
-                float dens = c.n / (float) (c.w() * c.h());
-                if (dens < 0.22f || dens > 0.93f) continue;
-                c.born = now;
-                s.blasters.add(c);
+                if (c.w() < 13 || c.h() < 9 || c.w() > 120 || c.h() > 120 || framed(c)) continue;
+                parts.add(c);
             }
+        // рамка с именем героя рисуется поверх бластера и режет его надвое - склеиваем
+        for (int i = 0; i < parts.size(); i++)
+            for (int j = parts.size() - 1; j > i; j--) {
+                Comp a = parts.get(i), b = parts.get(j);
+                int gap = Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1), over = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+                if (a.type != b.type || gap > 6 || over < 0.6f * Math.min(a.w(), b.w())) continue;
+                Comp m = new Comp();
+                m.type = a.type;
+                m.n = a.n + b.n;
+                m.xs = new int[0]; m.ys = m.xs;
+                m.x0 = Math.min(a.x0, b.x0); m.x1 = Math.max(a.x1, b.x1);
+                m.y0 = Math.min(a.y0, b.y0); m.y1 = Math.max(a.y1, b.y1);
+                parts.set(i, m);
+                parts.remove(j);
+                j = parts.size();
+            }
+        for (Comp c : parts) {
+            if (c.h() < 13) continue;
+            // облачко с репликой почти сплошное, у бластера есть глаза, пасть и рваные края
+            float dens = c.n / (float) (c.w() * c.h());
+            if (dens < 0.2f || dens > MAX_DENS) continue;
+            c.born = now;
+            s.blasters.add(c);
+        }
     }
 }

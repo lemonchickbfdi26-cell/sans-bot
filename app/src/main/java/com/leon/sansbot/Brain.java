@@ -38,6 +38,8 @@ final class Brain {
     int step(Frame f, long now) {
         Scene s = vision.look(f, now);
         scene = s;
+        boolean guess = false;
+        if (s.hasBox && !s.hasSoul && now - lastSoul < 450 && lastSoul > 0) guess = recall(s, now);
         if (!s.hasBox || !s.hasSoul) {
             if (now - lastSoul > 400) {
                 tracker.reset();
@@ -47,7 +49,7 @@ final class Brain {
             // сердце мигнуло - секунду ничего не держим
             return idle(now);
         }
-        lastSoul = now;
+        if (!guess) lastSoul = now;
         tracker.update(s, now);
         for (Comp c : s.comps)
             if (c.type != Comp.PLATFORM && c.known && c.hn >= 5 && Math.abs(c.vx) + Math.abs(c.vy) > 12) lastHazard = now;
@@ -70,10 +72,18 @@ final class Brain {
         hx[hn] = s.sx;
         hy[hn] = s.sy;
         ht[hn++] = now;
-        learnWalk(s, now);
-        learnLatency(s, now);
-
-        learnJump(s, now);
+        if (guess) {
+            steadySince = 0;
+            onsetT = -1;
+            hopT = -1;
+        } else {
+            learnWalk(s, now);
+            learnLatency(s, now);
+            learnJump(s, now);
+        }
+        prevSx = s.sx;
+        prevSy = s.sy;
+        prevT = now;
         long latMs = (long) (latency * 1000);
         float vUp = s.blue ? trackV(s, now, latMs) : 0;
         int steps = Math.max(1, Math.round(latency / Physics.DT * 2));
@@ -139,6 +149,40 @@ final class Brain {
             if (Math.abs(r - 1) > 0.12f) ph.jump = Math.max(1.5f, Math.min(5f, ph.jump * (1 + 0.5f * (r - 1))));
         }
         hopT = -1;
+    }
+
+    private float prevSx, prevSy;
+    private long prevT;
+
+    /** Луч закрыл сердце: считаем, где оно сейчас, по нажатым кнопкам. */
+    private boolean recall(Scene s, long now) {
+        s.hasSoul = true;
+        s.blue = lastBlue;
+        s.grav = Math.max(0, lastGrav);
+        s.sx = prevSx;
+        s.sy = prevSy;
+        long lat = (long) (latency * 1000);
+        float dt = (now - prevT) / 1000f;
+        if (s.blue) {
+            if (model == null) return true;
+            Scene c = s.canonical();
+            Planner.St q = planner.advance(c, model, Planner.toCanon(keysAt(now - lat), s.grav), Planner.toCanon(keysAt(prevT - lat), s.grav), dt);
+            // обратно в экранные координаты
+            switch (s.grav) {
+                case Scene.UP: s.sx = q.x; s.sy = s.h - 1 - q.y; break;
+                case Scene.LEFT: s.sy = q.x; s.sx = s.w - 1 - q.y; break;
+                case Scene.RIGHT: s.sy = q.x; s.sx = q.y; break;
+                default: s.sx = q.x; s.sy = q.y;
+            }
+            return true;
+        }
+        int k = keysAt(now - lat);
+        float d = ph.walk * dt / Physics.DT;
+        s.sx += d * (((k & 2) != 0 ? 1 : 0) - ((k & 1) != 0 ? 1 : 0));
+        s.sy += d * (((k & 8) != 0 ? 1 : 0) - ((k & 4) != 0 ? 1 : 0));
+        s.sx = Math.max(3, Math.min(s.w - 4, s.sx));
+        s.sy = Math.max(3, Math.min(s.h - 4, s.sy));
+        return true;
     }
 
     private int idle(long now) {
