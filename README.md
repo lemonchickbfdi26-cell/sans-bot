@@ -8,5 +8,5 @@
 
 Проверка на компьютере без телефона (мини-симулятор боя):
 
-    javac -encoding UTF-8 -d out app/src/main/java/com/leon/sansbot/{Frame,Comp,Scene,Vision,Tracker,Physics,JumpFit,Lessons,Planner,Brain}.java test/com/leon/sansbot/Sim.java
+    javac -encoding UTF-8 -d out app/src/main/java/com/leon/sansbot/{Frame,Comp,Scene,Vision,Tracker,Physics,JumpFit,Lessons,Memory,Planner,Brain}.java test/com/leon/sansbot/Sim.java
     java -cp out com.leon.sansbot.Sim 6

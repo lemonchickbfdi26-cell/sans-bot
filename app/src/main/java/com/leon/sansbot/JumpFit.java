@@ -3,7 +3,7 @@ package com.leon.sansbot;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Смотрит на настоящие прыжки сердца и подбирает силу прыжка, гравитацию и то, что бывает после отпускания кнопки. */
+/** Сверяет настоящие прыжки сердца с расчётом и замечает, если кнопка прыжка не работает. */
 final class JumpFit {
     private static final class Jump {
         final float[] t = new float[60], y = new float[60];
@@ -67,39 +67,10 @@ final class JumpFit {
         jumps.add(j);
         if (jumps.size() > 6) jumps.remove(0);
         count++;
-        fit();
+        // Числа прыжка измерены по записи боя и больше не меняются: сорванные прыжки их только портили.
         float[] lag = new float[1];
-        float e = loss(j, ph.jump, ph.grav, ph.cut, lag);
+        float e = error = loss(j, ph.jump, ph.grav, ph.cut, lag);
         return e < 3 ? lag[0] : -1;
-    }
-
-    private void fit() {
-        float best = total(ph.jump, ph.grav, ph.cut);
-        for (int round = 0; round < 4; round++) {
-            float bj = ph.jump, bg = ph.grav, bc = ph.cut;
-            for (float a : new float[]{0.92f, 0.97f, 1, 1.03f, 1.09f})
-                for (float b : new float[]{0.86f, 0.95f, 1, 1.05f, 1.16f})
-                    for (float c : new float[]{-0.3f, 0, 0.3f}) {
-                        float j = lim(ph.jump * a, 1.6f, 5.5f), g = lim(ph.grav * b, 0.4f, 3f), u = lim(ph.cut + c, 0, 3f);
-                        float e = total(j, g, u);
-                        if (e < best * 0.985f) {
-                            best = e;
-                            bj = j; bg = g; bc = u;
-                        }
-                    }
-            if (bj == ph.jump && bg == ph.grav && bc == ph.cut) break;
-            ph.jump = bj; ph.grav = bg; ph.cut = bc;
-        }
-        error = best / jumps.size();
-    }
-
-    private static float lim(float v, float a, float b) { return Math.max(a, Math.min(b, v)); }
-
-    private float total(float j, float g, float c) {
-        float s = 0;
-        // сорванное нажатие даёт прыжок не той длины - не даём ему испортить всё
-        for (Jump q : jumps) s += Math.min(12, loss(q, j, g, c, null));
-        return s;
     }
 
     /** Средний квадрат ошибки (клетки) при самой подходящей задержке. */

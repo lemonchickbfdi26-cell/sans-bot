@@ -7,10 +7,11 @@ final class Brain {
     final Physics ph = new Physics();
     final Planner planner = new Planner(ph);
     final Lessons lessons = new Lessons();
+    final Memory memory = new Memory();
     private int hp = -1, hpLow, hpLast;
 
     /** Задержка от кадра до реакции игры, секунды. */
-    float latency = 0.12f;
+    float latency = 0.118f;
     boolean dashEnabled = true;
     String status = "жду бой";
     Scene scene = new Scene();
@@ -33,6 +34,9 @@ final class Brain {
         commitUntil = jumpAgain = 0;
         fit.cancel();
         lessons.finish();
+        memory.finish();
+        planner.memory = memory;
+        planner.calm = false;
         hp = -1;
         tracker.reset();
         lastHazard = lastSoul = -9999;
@@ -48,6 +52,7 @@ final class Brain {
             if (now - lastSoul > 400) {
                 tracker.reset();
                 lessons.finish();
+                memory.finish();
                 hp = -1;
                 hn = 0;
                 status = "жду атаку";
@@ -59,6 +64,12 @@ final class Brain {
         lessons.see(s, now);
         watchHp(s);
         planner.homeX = lessons.x();
+        if (s.blue) planner.calm = true;
+        if (!guess) {
+            java.util.List<int[]> seen = new java.util.ArrayList<>();
+            for (Comp c : s.comps) seen.add(new int[]{c.type, c.x0, c.x1, c.y0, c.y1});
+            memory.see(s, seen, now);
+        }
         tracker.update(s, now);
         for (Comp c : s.comps)
             if (c.type != Comp.PLATFORM && c.known && c.hn >= 5 && Math.abs(c.vx) + Math.abs(c.vy) > 12) lastHazard = now;
@@ -110,6 +121,7 @@ final class Brain {
         boolean plat = false;
         for (Comp c : s.comps) plat |= c.type == Comp.PLATFORM;
         boolean dashOk = dashEnabled && plat && s.blue && now - lastDash > 950;
+        if (memory.drill() && s.blue) return drill(s, now);
         planner.noJump = now < jumpAgain ? (int) Math.ceil((jumpAgain - now) / 33.4) : 0;
         int keys = planner.plan(s, vUp, held & 15, latency, dashOk, pending, before);
         // пока держим длинный прыжок, стороны не меняем: смена кнопок оборвала бы прыжок
@@ -135,8 +147,41 @@ final class Brain {
             fit.press(now, tap);
             jumpAgain = now + 330;
         }
-        status = (s.blue ? "синее " + "↓←↑→".charAt(s.grav) : "красное") + "  угроз: " + s.comps.size()
+        status = (memory.knows() ? "помню! " : "") + (s.blue ? "синее " + "↓←↑→".charAt(s.grav) : "красное") + "  угроз: " + s.comps.size()
                 + (s.beams.isEmpty() ? "" : " +луч " + s.beams.size()) + (planner.danger > 60 ? "  !!!" : "");
+        return keys;
+    }
+
+    /** Известная атака как ритм-игра: стоим на месте и прыгаем точно по нотам. */
+    private int drill(Scene s, long now) {
+        boolean side = s.grav == Scene.LEFT || s.grav == Scene.RIGHT;
+        float p = side ? s.sy : s.sx, home = memory.home();
+        float[] lead = new float[1];
+        float left = memory.untilBeat(p, lead);
+        float reach = 124 + lessons.lag() * 1000 + (latency - 0.118f) * 1000;
+        int keys = 0;
+        jumpKey = Planner.fromCanon(Planner.U, s.grav);
+        boolean ground = s.ry(s.sx, s.sy) > (side ? s.w : s.h) - 7;
+        float wait = Float.isNaN(left) ? 9999 : left - lead[0] - reach;
+        if (home >= 0 && Math.abs(p - home) > (held != 0 ? 2.5f : 4) && wait > 130) {
+            keys = side ? (p > home ? Planner.U : Planner.D) : p > home ? Planner.L : Planner.R;
+        }
+        // кадр приходит раз в ~30 мс: жмём на ближайшем к нужному моменту
+        if (wait < 16 && now >= jumpAgain) {
+            tap = 100;
+            keys = jumpKey;
+            commitUntil = now + tap;
+            jumpAgain = now + 330;
+            log(now, keys);
+            held = 0;
+            log(commitUntil, 0);
+            fit.press(now, tap);
+            status = "ритм! " + Math.round(memory.miss * 10) / 10f + (ground ? "" : " в воздухе");
+            return keys;
+        }
+        held = keys;
+        log(now, keys);
+        status = "ритм! жду " + (wait > 9000 ? "-" : Math.round(wait)) + " мс";
         return keys;
     }
 
@@ -167,7 +212,7 @@ final class Brain {
             Planner.flip[s.grav] = !Planner.flip[s.grav];
             fit.dud = 0;
         }
-        if (lag > 0 && autoLatency) latency += (lag - latency) * 0.3f;
+
     }
 
     /** Полоски здоровья укоротились и так и остались - значит, ударили. */
@@ -293,7 +338,7 @@ final class Brain {
                 onsetT = -1;
             } else if (d >= 0.9f) {
                 float sample = (now - onsetT) / 1000f - d / ph.walk * Physics.DT;
-                if (autoLatency && sample > 0.02f && sample < 0.25f) latency += (sample - latency) * 0.3f;
+                if (autoLatency && sample > 0.09f && sample < 0.15f) latency = Math.max(0.105f, Math.min(0.135f, latency + (sample - latency) * 0.15f));
                 onsetT = -1;
             }
         }
@@ -335,7 +380,7 @@ final class Brain {
             // на платформе скорость складывается с её движением - не учимся
             boolean plat = false;
             for (Comp c : s.comps) plat |= c.type == Comp.PLATFORM;
-            if (!wall && !plat && v > 1f && v < 4f) ph.walk += (v - ph.walk) * 0.25f;
+
             steadySince = 0;
         }
     }

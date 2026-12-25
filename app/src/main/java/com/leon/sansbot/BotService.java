@@ -25,7 +25,10 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.io.File;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
 /** Панелька поверх игры и главный цикл бота. */
 public class BotService extends AccessibilityService {
@@ -59,12 +62,10 @@ public class BotService extends AccessibilityService {
         ui = new Handler(getMainLooper());
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         prefs = getSharedPreferences("sansbot", MODE_PRIVATE);
-        brain.latency = prefs.getFloat("lat2", brain.latency);
-        brain.ph.walk = prefs.getFloat("walk", brain.ph.walk);
-        brain.ph.jump = prefs.getFloat("jump4", brain.ph.jump);
-        brain.lessons.load(prefs.getString("lessons", ""));
-        brain.ph.grav = prefs.getFloat("grav4", brain.ph.grav);
-        brain.ph.cut = prefs.getFloat("cut4", brain.ph.cut);
+        // физику игры больше не подгоняем: она измерена по записям, а старое «обучение» её только портило
+        brain.latency = Math.max(0.105f, Math.min(0.135f, prefs.getFloat("lat5", brain.latency)));
+        brain.lessons.load(prefs.getString("lessons2", ""));
+        loadMemory();
         brain.dashEnabled = prefs.getBoolean("dash", true);
         keyThread = new HandlerThread("keys");
         keyThread.start();
@@ -184,8 +185,7 @@ public class BotService extends AccessibilityService {
         keys.set(0);
         play.setText("▶ Старт");
         info.setText("выключен");
-        prefs.edit().putFloat("lat2", brain.latency).putFloat("walk", brain.ph.walk).putFloat("jump4", brain.ph.jump)
-                .putFloat("grav4", brain.ph.grav).putFloat("cut4", brain.ph.cut).apply();
+        prefs.edit().putFloat("lat5", brain.latency).apply();
     }
 
     private void run() {
@@ -231,9 +231,10 @@ public class BotService extends AccessibilityService {
                 if (now - lastUi > 500) {
                     // уроки сохраняем на ходу: приложение могут закрыть в любой момент
                     String les = brain.lessons.save();
-                    if (!les.equals(savedLessons)) prefs.edit().putString("lessons", savedLessons = les).apply();
+                    if (!les.equals(savedLessons)) prefs.edit().putString("lessons2", savedLessons = les).apply();
                     final String t = brain.status + "\n" + Math.round(frames * 1000f / Math.max(1, now - lastUi)) + " к/с, "
                             + Math.round(brain.latency * 1000) + " мс\n" + facts();
+                    if (brain.memory.version != savedMemory) saveMemory();
                     frames = 0;
                     lastUi = now;
                     ui.post(() -> {
@@ -248,6 +249,8 @@ public class BotService extends AccessibilityService {
             });
         } finally {
             keys.set(0);
+            brain.memory.finish();
+            if (brain.memory.version != savedMemory) saveMemory();
             saveLog();
             if (shareAfter) ui.postDelayed(this::share, 400);
         }
@@ -256,19 +259,39 @@ public class BotService extends AccessibilityService {
     private int seenCancels;
     private String savedLessons = "";
     private float bone;
+    private int savedMemory;
+
+    private File memoryFile() { return new File(getFilesDir(), "attacks.txt"); }
+
+    /** Атаки, которые бот запомнил в прошлых боях. */
+    private void loadMemory() {
+        File f = memoryFile();
+        if (!f.exists()) return;
+        try {
+            brain.memory.load(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            f.delete();
+        }
+    }
+
+    private void saveMemory() {
+        savedMemory = brain.memory.version;
+        File tmp = new File(getFilesDir(), "attacks.tmp");
+        try {
+            Files.write(tmp.toPath(), brain.memory.save().getBytes(StandardCharsets.UTF_8));
+            tmp.renameTo(memoryFile());
+        } catch (Exception ignored) { }
+    }
 
     /** Числа, по которым настраивается бот. Видны на любом скриншоте. */
     private String facts() {
         for (Comp c : brain.scene.comps)
             if (c.type != Comp.PLATFORM && c.hn >= 8 && Math.abs(c.vx) > 20) bone = Math.abs(c.vx) * 2;
         JumpFit j = brain.fit;
-        return brain.lessons.brief() + "\nсбоев " + keys.cancels + ": " + keys.kinds[0] + "/" + keys.kinds[1] + "/" + keys.kinds[2] + "/" + keys.kinds[3]
+        return "атак знаю: " + (Memory.BUILT_IN + brain.memory.learned()) + "\n" + brain.lessons.brief() + "\nсбоев " + keys.cancels + ": " + keys.kinds[0] + "/" + keys.kinds[1] + "/" + keys.kinds[2] + "/" + keys.kinds[3]
                 + "\nкости " + Math.round(bone)
-                + "\nпрыжок " + j.lastHold + "→" + j.lastTop + "/" + j.lastAir
-                + "\n№" + j.count + " " + r(brain.ph.jump) + " " + r(brain.ph.grav) + " " + r(brain.ph.cut) + " ±" + r(j.error);
+                + "\nпрыжок " + j.lastHold + "→" + j.lastTop + "/" + j.lastAir;
     }
-
-    private static String r(float v) { return String.valueOf(Math.round(v * 100) / 100f); }
 
     private final StringBuilder log = new StringBuilder();
     private int lastCancels;
@@ -305,7 +328,8 @@ public class BotService extends AccessibilityService {
                     .append(" s").append(s.sx).append(',').append(s.sy).append(s.blue ? " B" : " R").append(s.grav)
                     .append(" k").append(k).append(" t").append(brain.tap).append(brain.committed ? " c" : "")
                     .append(" d").append(Math.round(brain.planner.danger)).append(" L").append(Math.round(brain.latency * 1000))
-                    .append(" J").append(brain.ph.jump).append(" W").append(brain.ph.walk).append(" G").append(brain.ph.grav).append(" C").append(brain.ph.cut).append(" H").append(s.hp).append(" E").append(Math.round(brain.lessons.lag() * 1000)).append(',').append(Math.round(brain.lessons.x()));
+                    .append(" J").append(brain.ph.jump).append(" W").append(brain.ph.walk).append(" G").append(brain.ph.grav).append(" C").append(brain.ph.cut).append(" H").append(s.hp).append(" E").append(Math.round(brain.lessons.lag() * 1000)).append(',').append(Math.round(brain.lessons.x()))
+                    .append(" M").append(brain.memory.knows() ? brain.memory.scripted() ? 2 : 1 : 0).append(',').append(Math.round(brain.memory.clock())).append(',').append(Math.round(brain.memory.miss * 10));
             for (Comp c : s.comps) comp(c, '|');
             for (Comp c : s.blasters) comp(c, '*');
             if (keys.cancels != lastCancels) {

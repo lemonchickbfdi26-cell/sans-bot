@@ -14,7 +14,7 @@ public class Sim {
     List<Ob> obs = new ArrayList<>();
     boolean blue; int grav = 0;
     float x, y, v; boolean ground, jumpHeld; float dashT = 0, dashCd = 0; int dashDir;
-    float walk = 4, gscale = 1, jump = 6, cut = 0.5f * 1.0f; // пикс за 1/30 c
+    float walk = 4, gscale = 1, jump = 6, cut = 0.5f; // пикс за 1/30 c
     float dur;
 
     void rect(float x0, float y0, float x1, float y1, int c) { // игровые координаты экрана 640x480
@@ -114,7 +114,7 @@ public class Sim {
     void box(float w, float h) { bw = w; bh = h; bx = 320 - w / 2; by = 390 - h; x = w / 2; y = h / 2; }
 
     static final String[] NAMES = {"красное: ряды костей с дырками", "красное: бластеры с боков", "синее: прыжки в дырки", "синее: голубая+белая кость",
-            "синее вбок: гравитация вправо", "синее вверх: гравитация вверх", "платформы над костями", "красное: голубые/оранжевые лучи", "красное: встречные стены + бластеры", "ТВОЯ АТАКА, как в записи: 180", "то же медленнее, 138", "то же вверх ногами, 180", "ВСТУПЛЕНИЕ целиком (17 с)"};
+            "синее вбок: гравитация вправо", "синее вверх: гравитация вверх", "платформы над костями", "красное: голубые/оранжевые лучи", "красное: встречные стены + бластеры", "ТВОЯ АТАКА, как в записи: 180", "то же медленнее, 138", "то же вверх ногами, 180", "ВСТУПЛЕНИЕ целиком, по записи", "ТРЕТЬЯ АТАКА, по записи"};
     static class Ev { float t; int grav; boolean blue; }
     List<Ev> evs = new ArrayList<>();
     void ev(float t, boolean b, int g) { Ev e = new Ev(); e.t = t; e.blue = b; e.grav = g; evs.add(e); }
@@ -125,6 +125,7 @@ public class Sim {
 
     void setup(int a, Random r) {
         hitT = -9; hits = 0; dur = 8;
+        if (a >= 9 && a <= 11) dur = 5.4f;
         switch (a) {
             case 0: box(165, 140);
                 for (int i = 0; i < 9; i++) { float g = 10 + r.nextInt(80); int d = r.nextBoolean() ? 1 : -1; float vx = 110 * d, st = d > 0 ? -10 - (1 + i) * 0.8f * 110 : 165 + (1 + i) * 0.8f * 110;
@@ -148,21 +149,32 @@ public class Sim {
             case 8: box(165, 140); case1(r, 1.8f);
                 for (int i = 0; i < 8; i++) { float st = 165 + (1 + i) * 80; add(st, 0, 8, 45, -60, 0, WH); add(-8 - (1 + i) * 80, 95, 8, 45, 60, 0, WH); } break;
             case 9: case 10: case 11: box(242, 130); blue = true; { float sp = a == 10 ? 138 : 180; boolean inv = a == 11; if (inv) grav = 2;
-                for (int i = 0; i < 12; i++) for (int d = -1; d <= 1; d += 2) { float st = 121 - d * (121 + 20 + i * 117 + sp * .8f);
+                for (int i = 0; i < 6; i++) for (int d = -1; d <= 1; d += 2) { float st = 121 - d * (121 + 20 + i * 117 + sp * .8f);
                     float t0 = inv ? 0 : 112, t1 = inv ? 18 : 130, b0 = inv ? 40 : 0, b1 = inv ? 130 : 90;
                     add(st - 5, t0, 10, t1 - t0, d * sp, 0, WH); add(st - 5, b0, 10, b1 - b0, d * sp, 0, WH); } } break;
-            case 12: box(174, 175); dur = 17.5f;
+            case 12: { box(175, 173); dur = 16.5f;
                 Ob bub = add(235, -145, 86, 108, 0, 0, WH); bub.harmless = true; bub.from = .3f; bub.to = 1.4f;
                 blaster(1.2f, .75f, .5f, 65, -90, 44, 57, 0, -150, 75, 0, 25, 175); blaster(1.2f, .75f, .5f, -90, 65, 57, 44, -150, 0, 0, 75, 174, 25);
                 blaster(2.4f, .75f, .5f, -5, -90, 44, 57, 0, -150, 0, 0, 38, 175); blaster(2.4f, .75f, .5f, 135, 200, 44, 57, 0, 150, 136, 0, 38, 175);
                 blaster(2.4f, .75f, .5f, -90, -5, 57, 44, -150, 0, 0, 0, 174, 38); blaster(2.4f, .75f, .5f, 200, 135, 57, 44, 150, 0, 0, 137, 174, 38);
                 ev(3.9f, true, 3); ev(4.4f, true, 2);
-                Ob cy = add(180, 0, 10, 175, -200, 0, CY); cy.from = 4.7f;
-                for (int i = 0; i < 23; i++) { Ob o = add(178 + i * 12, 0, 10, 26 + 46 * (float) Math.sin(Math.PI * i / 22), -270, 0, WH); o.from = 5.6f; }
+                // волна и коридор - по записи настоящего боя
+                float W0 = 5.65f; Ob cy = add(-10, 0, 10, 175, 240, 0, CY); cy.from = W0 - .45f;
+                int[] hump = {15, 18, 21, 24, 27, 30, 33, 35, 36, 38, 38, 36, 35, 33, 30, 27, 24, 21, 18, 15};
+                for (int i = 0; i < hump.length; i++) { Ob o = add(-10 - i * 12, 0, 10, hump[i] * 2 + 2, 240, 0, WH); o.from = W0; }
                 ev(7.6f, false, 0);
                 blaster(7.7f, .75f, .5f, 246, 125, 100, 80, 200, 0, 0, 118, 174, 57);
-                for (int i = 0; i < 30; i++) { float c = 95 + 42 * (float) Math.sin(i * .28f + r.nextInt(7)*0), x0 = 180 + i * 24; Ob o = add(x0, 0, 7, c - 34, -150, 0, WH); o.from = 9; o = add(x0, c + 34, 7, 175, -150, 0, WH); o.from = 9; }
-                blaster(15f, .9f, .7f, -170, 20, 150, 135, -250, 0, 0, 24, 174, 127); blaster(15f, .9f, .7f, 194, 20, 150, 135, 250, 0, 0, 24, 174, 127);
+                int[][] gap = {{26, 61}, {19, 54}, {12, 47}, {6, 40}, {1, 36}, {-1, 32}, {-1, 31}, {-1, 31}, {-1, 34}, {3, 38}, {9, 43}, {15, 50}, {23, 57}, {30, 65}, {38, 72}, {44, 79}, {50, 84}, {54, 90}, {56, 90}, {57, 90}, {55, 90}, {52, 90}, {47, 82}, {41, 76}, {33, 69}};
+                for (int i = 0; i < gap.length; i++) { Ob o; if (gap[i][0] >= 0) { o = add(174 + i * 24, 0, 10, gap[i][0] * 2 + 2, -240, 0, WH); o.from = 9; } if (gap[i][1] < 86) { o = add(174 + i * 24, gap[i][1] * 2, 10, 90, -240, 0, WH); o.from = 9; } }
+                blaster(12.7f, .95f, .7f, -230, -12, 220, 200, -250, 0, 0, 14, 174, 146); blaster(12.7f, .95f, .7f, 184, -12, 220, 200, 250, 0, 0, 14, 174, 146);
+                } break;
+            case 13: { box(362, 128); dur = 12.2f; x = 280; y = 48; blue = true;
+                ev(.2f, true, 3); ev(3.1f, true, 1); ev(5.7f, true, 0);
+                for (int g = 0; g < 2; g++) { float t = g == 0 ? .9f : 3.75f; Ob q = add(g == 0 ? 0 : 292, 0, 70, 128, 0, 0, WH); q.from = g == 0 ? .1f : 3.4f; q.to = g == 0 ? 3.05f : 5.65f;
+                    for (int i = 0; i < 2; i++) { Ob o = add(g == 0 ? 268 : 0, 120, 94, 10, 0, -240, CY); o.from = t + .8f * i; o = add(g == 0 ? 346 : 0, 120, 16, 10, 0, -240, WH); o.from = t + .8f * i + .4f; } }
+                Ob q = add(0, 0, 70, 128, 0, 0, WH); q.from = 6.9f; q = add(292, 0, 70, 128, 0, 0, WH); q.from = 6.9f;
+                for (int i = 0; i < 6; i++) { boolean r1 = i < 3; float t = 7.0f + (r1 ? .825f * i : 2.66f + .825f * (i - 3));
+                    Ob o = add(r1 ? 292 : 60, 32, 10, 96, r1 ? -320 : 320, 0, CY); o.from = t; o.to = t + .75f; o = add(r1 ? 292 : 60, 112, 10, 16, r1 ? -320 : 320, 0, WH); o.from = t + .265f; o.to = t + 1.0f; } }
                 break;
         }
     }
@@ -179,9 +191,9 @@ public class Sim {
     /** bot=0 - стоять, 1 - бот */
     static int[] run(int a, long seed, boolean bot, float delay, float walkK, float gK, float fps) {
         Sim s = new Sim(); s.setup(a, new Random(seed)); s.walk *= walkK; s.gscale = gK > 0 ? gK : 1; if (gK < 0) s.jump *= -gK;
-        Brain b = keep != null ? keep : new Brain(); b.reset();
+        Brain b = keep != null ? keep : new Brain(); if (noScripts) b.memory.useScripts = false; b.reset();
         TreeMap<Float, Integer> q = new TreeMap<>();
-        int keys = 0; float nextF = 0; long ns = 0; int nf = 0; Random jit = new Random(seed);
+        int keys = 0, sent = 0; float free = 0, nextF = 0; long ns = 0; int nf = 0; Random jit = new Random(seed);
         for (int i = 0; i < s.dur * 60; i++) {
             float t = i / 60f;
             while (!q.isEmpty() && q.firstKey() <= t) keys = q.pollFirstEntry().getValue();
@@ -192,16 +204,20 @@ public class Sim {
                 int k = b.step(f, (long) (t * 1000) + 1000);
                 ns += System.nanoTime() - z; nf++;
                 float at = t + delay + jit.nextFloat() * 0.02f - 0.01f;
-                if (b.tap > 0) { q.put(at, k); q.put(at + b.tap / 1000f, k & ~b.jumpKey); }
+                // телефон не умеет сменить кнопку одним жестом: сначала отпускает, потом жмёт
+                if (!b.committed && sent != 0 && (sent & 31) != k) { q.put(at, 0); at += .04f; }
+                if (!b.committed) sent = b.tap > 0 ? k & ~b.jumpKey : k;
+                at = Math.max(at, free);
+                if (b.tap > 0) { q.put(at, k); free = at + b.tap / 1000f; q.put(free, k & ~b.jumpKey); free += .001f; }
                 else if (!b.committed) q.put(at, k);
                 nextF = t + 1 / fps;
-                if (a == dbgA && seed == dbgS) System.out.printf("t=%.2f x=%.0f y=%.0f v=%.1f g=%b keys=%d hits=%d %s dang=%.0f walk=%.2f lat=%.3f J=%.2f tap=%d %s%n", t, s.x, s.y, s.v, s.ground, k, s.hits, b.status, b.planner.danger, b.ph.walk, b.latency, b.ph.jump, b.tap, near(b));
+                if (a == dbgA && seed == dbgS) System.out.printf("t=%.2f x=%.0f y=%.0f v=%.1f g=%b keys=%d hits=%d %s dang=%.0f walk=%.2f lat=%.3f miss=%.2f tap=%d %s%n", t, s.x, s.y, s.v, s.ground, k, s.hits, b.status, b.planner.danger, b.ph.walk, b.latency, b.memory.miss, b.tap, near(b));
             }
         }
         return new int[]{s.hits, nf == 0 ? 0 : (int) (ns / nf / 1000), Math.round(b.ph.jump * 100)};
     }
-    static String near(Brain b) { String o = ""; for (Comp c : b.scene.comps) o += " " + c.x0 + ".." + c.x1 + "/" + c.y0 + "-" + c.y1 + "@" + Math.round(c.vx); return o; }
-    static Brain keep;
+    static String near(Brain b) { String o = "clk" + Math.round(b.memory.clock()) + " hop" + b.planner.hop + " MEM"; if (b.memory.knows()) for (int[] c : b.memory.ahead(0)) o += " " + c[1] + ".." + c[2]; o += " SEE"; for (Comp c : b.scene.comps) o += " " + c.x0 + ".." + c.x1 + "/" + c.y0 + "-" + c.y1 + "@" + Math.round(c.vx); return o; }
+    static Brain keep; static boolean noScripts;
     static int dbgA = -1; static long dbgS = -1;
 
     public static void main(String[] x) {

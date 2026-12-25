@@ -13,6 +13,7 @@ final class Vision {
     private int stamp;
     private int[] lastBox;
     private int lastBoxAge;
+    private int heart, grav = -1, turned = -1;
 
     static int classify(int c) {
         int r = c >> 16 & 255, gr = c >> 8 & 255, b = c & 255;
@@ -261,6 +262,7 @@ final class Vision {
                 if (best == null || c.n > best.n) best = c;
             }
         if (best == null) return;
+        if (best.type != SBLUE) grav = -1;
         s.hasSoul = true;
         s.blue = best.type == SBLUE;
         s.sx = (best.x0 + best.x1) / 2f;
@@ -276,8 +278,14 @@ final class Vision {
                 if (dx > 1.4f) rig++;
             }
             int v = top - bot, h = lef - rig;
-            if (Math.abs(v) >= Math.abs(h)) s.grav = v >= 0 ? Scene.DOWN : Scene.UP;
-            else s.grav = h > 0 ? Scene.RIGHT : Scene.LEFT;
+            int now = Math.abs(v) >= Math.abs(h) ? (v >= 0 ? Scene.DOWN : Scene.UP) : h > 0 ? Scene.RIGHT : Scene.LEFT;
+            // сердце, наполовину закрытое костью, выглядит перевёрнутым - верим только целому
+            heart = Math.max(heart, best.n);
+            // переворот засчитываем, когда его видно два кадра подряд: кость может закрыть полсердца
+            if (now == grav) turned = -1;
+            else if (grav < 0 || best.n >= heart * 0.86f && now == turned) { grav = now; turned = -1; }
+            else if (best.n >= heart * 0.86f) turned = now;
+            s.grav = grav;
         }
     }
 

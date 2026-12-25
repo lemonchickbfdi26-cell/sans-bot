@@ -10,7 +10,7 @@ import java.util.TreeMap;
  */
 final class Lessons {
     /** Что пробуем менять: {раньше/позже нажимать (мс), сдвиг места ожидания (клетки)}. */
-    private static final float[][] TRY = {{14, 0}, {-14, 0}, {0, 7}, {0, -7}, {28, 0}, {-28, 0}, {14, 7}, {-14, -7}};
+    private static final float[][] TRY = {{12, 0}, {-12, 0}, {22, 0}, {-22, 0}};
 
     private static final class One {
         float bestLag, bestX, lag, x;
@@ -31,8 +31,9 @@ final class Lessons {
     float x() { return cur == null ? 0 : cur.x; }
 
     void see(Scene s, long now) {
-        String k = (s.blue ? "B" + s.grav : "R") + "_" + Math.round(s.w / 6f) + "x" + Math.round(s.h / 6f);
-        if (!k.equals(key)) {
+        String k = Memory.key(s);
+        for (String o : all.keySet()) if (Memory.alike(o, k)) k = o;
+        if (!Memory.alike(k, key)) {
             finish();
             key = k;
             cur = all.get(k);
@@ -56,14 +57,15 @@ final class Lessons {
             cur.tries++;
             cur.lastHits = hits;
             boolean same = cur.lag == cur.bestLag && cur.x == cur.bestX;
-            if (cur.bestRate < 0 || (!same && rate < cur.bestRate - 0.02f)) {
+            if (cur.bestRate < 0 || (!same && rate < cur.bestRate * 0.6f)) {
                 cur.bestRate = rate;
                 cur.bestLag = cur.lag;
                 cur.bestX = cur.x;
             } else if (same) cur.bestRate = cur.bestRate * 0.5f + rate * 0.5f;
-            if (hits > 0) {
+            // один удар бывает случайно, настройки трогаем, только если бьют всерьёз
+            if (hits > 1) {
                 float[] t = TRY[cur.next++ % TRY.length];
-                cur.lag = Math.max(-45, Math.min(45, cur.bestLag + t[0]));
+                cur.lag = Math.max(-25, Math.min(25, cur.bestLag + t[0]));
                 cur.x = Math.max(-21, Math.min(21, cur.bestX + t[1]));
             }
         }

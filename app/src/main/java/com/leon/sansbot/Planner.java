@@ -50,6 +50,7 @@ final class Planner {
         Scene s = s0.blue ? s0.canonical() : s0;
         w = s.w; h = s.h;
         lat = latSec;
+        raw = s0;
         paint(s);
         hop = 0;
         if (!s.blue) return red(s, held, pending);
@@ -101,6 +102,32 @@ final class Planner {
         return o;
     }
 
+    /** Откуда брать будущее: null - считаем по скоростям, иначе из памяти атак. */
+    Memory memory;
+    private Scene raw;
+    /** Атака известна наперёд: щели можно проходить впритирку. */
+    private boolean sure;
+    static float MARGIN = 14;
+    /** После вступительных крестов ждать лучше в середине, а не сбоку. */
+    boolean calm;
+
+    private void recallAhead(Scene s) {
+        boolean turn = raw.blue && raw.grav != Scene.DOWN;
+        for (int k = 0; k < T; k++)
+            for (int[] b : memory.ahead(lat + k * Physics.DT)) {
+                if (b[0] == Comp.PLATFORM) continue;
+                float x0 = b[1], x1 = b[2], y0 = b[3], y1 = b[4];
+                if (turn) {
+                    float ax = raw.rx(x0, y0), bx = raw.rx(x1, y1), ay = raw.ry(x0, y0), by = raw.ry(x1, y1);
+                    x0 = Math.min(ax, bx); x1 = Math.max(ax, bx);
+                    y0 = Math.min(ay, by); y1 = Math.max(ay, by);
+                }
+                int[] a = sum[b[0] - 1][k];
+                for (int y = (int) y0; y <= y1; y++) for (int x = (int) x0; x <= x1; x++) put(a, x, y);
+                any[b[0] - 1][k] = true;
+            }
+    }
+
     private void paint(Scene s) {
         plats = new ArrayList<>();
         int n = (w + 1) * (h + 1);
@@ -110,11 +137,15 @@ final class Planner {
                 else if (any[kind][k]) Arrays.fill(sum[kind][k], 0);
                 any[kind][k] = false;
             }
+        boolean known = memory != null && memory.knows();
+        sure = known;
+        if (known) recallAhead(s);
         for (Comp c : s.comps) {
             if (c.type == Comp.PLATFORM) {
                 plats.add(c);
                 continue;
             }
+            if (known) continue;
             int kind = c.type - 1;
             // кость, которая только въезжает из-за стенки, дорисовываем за краем
             int ext = 0, extAt = 0;
@@ -132,8 +163,10 @@ final class Planner {
                 any[kind][k] = true;
             }
         }
-        fence(s, true);
-        fence(s, false);
+        if (!known) {
+            fence(s, true);
+            fence(s, false);
+        }
         for (float[] b : s.beams) {
             int kind = b[6] == Comp.WHITE ? 3 : (int) b[6] - 1;
             for (int k = 0; k < T; k++) {
@@ -223,9 +256,11 @@ final class Planner {
         if (k >= T) k = T - 1;
         float c = 0;
         if (touch(0, k, x, y, 6)) {
-            c += 0.6f;
-            if (touch(0, k, x, y, 4)) c += !touch(0, k, x, y, 3) ? 5 : touch(0, k, x, y, 2) ? 100 : 28;
+            c += sure ? 0.15f : 0.6f;
+            if (touch(0, k, x, y, 4)) c += !touch(0, k, x, y, 3) ? (sure ? 1.2f : 4) : touch(0, k, x, y, 2) ? 100 : sure ? 12 : 28;
         }
+        // запас в кадр: телефон может нажать чуть раньше или чуть позже
+        if (sure && k > 0 && k < T - 1 && (touch(0, k - 1, x, y, 2) || touch(0, k + 1, x, y, 2))) c += MARGIN;
         if (touch(3, k, x, y, 5)) c += touch(3, k, x, y, 3) ? 45 : 5;
         if (moving) {
             if (touch(1, k, x, y, 8)) c += touch(1, k, x, y, 5) ? 100 : 15;
@@ -251,7 +286,7 @@ final class Planner {
         int nx = (int) (w / sp) + 3, ny = (int) (h / sp) + 3;
         int ix = (int) (x / sp), iy = (int) (y / sp);
         float ox = x - ix * sp, oy = y - iy * sp;
-        float wait = s.comps.isEmpty() && w < 110 && h > 60 ? 15 : 0;
+        float wait = !calm && s.comps.isEmpty() && w < 110 && h > 60 ? 15 : 0;
         float[] next = new float[nx * ny], cur = new float[nx * ny];
         for (int j = 0; j < ny; j++)
             for (int i = 0; i < nx; i++) {
@@ -281,7 +316,7 @@ final class Planner {
                             float c = next[b * nx + a] + (mv ? move + 0.04f : still);
                             if (k == 0) {
                                 int keys = (dx < 0 ? L : dx > 0 ? R : 0) | (dy < 0 ? U : dy > 0 ? D : 0);
-                                if (keys != (held & 15)) c += 0.4f;
+                                if (keys != (held & 15)) c += held == 0 ? 0.05f : 0.4f; // иначе бот вечно откладывает первый шаг
                                 if (c < bestC) {
                                     bestC = c;
                                     best = keys;
@@ -312,6 +347,8 @@ final class Planner {
         /** Сколько шагов подряд с самого начала держим прыжок. */
         int up;
         boolean upEnd;
+        /** Какая стрелка зажата: пока её не отпустишь, прыжок дойдёт до игры с опозданием. */
+        int side;
     }
 
     /** Один шаг физики. k - номер шага (может быть отрицательным во время задержки). */
@@ -374,6 +411,7 @@ final class Planner {
 
         // отпускание могло уйти только что - продолжать этот прыжок уже нельзя
         a.held = (held & U) != 0;
+        a.side = held & 3;
 
         // первые шаги просчитываем точнее: от одного кадра зависит высота низкого прыжка
         final int fine = 6, layers = fine + (T - fine) / 2;
@@ -395,6 +433,7 @@ final class Planner {
                     if (dash && (!dashOk || p.dashUsed)) continue;
                     boolean j = (act & U) != 0;
                     if (j && !p.held && k < noJump) continue;
+                    if (j && !p.held && p.side != 0) continue;
                     if (j && !p.held && !p.ground) continue; // в воздухе прыгать нельзя
                     int dx = dir(act, L, R);
                     St q = new St();
@@ -403,6 +442,8 @@ final class Planner {
                     int len = dash ? 6 : mac;
                     if (dash) q.c += 30;
                     if (dx != 0) q.c += 0.05f;
+                    // не гулять без причины: в центре безопаснее всего
+                    q.c += (sure ? 0.02f : 0.008f) * len * Math.abs(p.x - w / 2f - homeX);
                     if (j) q.c += 0.06f;
                     for (int e = 0; e < len; e++) {
                         float px = q.x, py = q.y;
@@ -411,13 +452,14 @@ final class Planner {
                         boolean mv = Math.abs(q.x - px) > 0.3f || Math.abs(q.y - py) > 0.3f;
                         if (k + e < T) q.c += cost(k + e, q.x, q.y, mv);
                     }
+                    q.side = act & 3;
                     q.first = m == 0 ? act : p.first;
                     q.up = p.up;
                     q.upEnd = p.upEnd || !j;
                     if (!q.upEnd) q.up += len;
                     if (m == 0 && (act & 7) != (held & 7)) q.c += (act & 3) != 0 && (held & 3) != 0 ? 0.9f : 0.35f;
                     long key = ((long) Math.round(q.x / 1.5f) << 40) | ((long) Math.round(q.y) << 24)
-                            | ((long) (Math.round(q.v * 2) + 64) << 4) | (q.held ? 1 : 0) | (q.ground ? 2 : 0) | (q.dashUsed ? 4 : 0);
+                            | ((long) (Math.round(q.v * 2) + 64) << 5) | (q.held ? 1 : 0) | (q.ground ? 2 : 0) | (q.dashUsed ? 4 : 0) | (q.side != 0 ? 8 : 0);
                     java.util.HashMap<Long, St> to = maps.get(Math.min(layers, dash ? layerAt(k + 6, fine) : m + 1));
                     St o = to.get(key);
                     if (o == null || q.c < o.c) to.put(key, q);
