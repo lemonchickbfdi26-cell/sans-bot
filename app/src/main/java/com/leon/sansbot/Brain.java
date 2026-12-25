@@ -1,0 +1,212 @@
+package com.leon.sansbot;
+
+/** Кадр на входе - кнопки на выходе. Без Android, поэтому проверяется на компьютере. */
+final class Brain {
+    final Vision vision = new Vision();
+    final Tracker tracker = new Tracker();
+    final Physics ph = new Physics();
+    final Planner planner = new Planner(ph);
+
+    /** Задержка от кадра до реакции игры, секунды. */
+    float latency = 0.085f;
+    boolean dashEnabled = true;
+    String status = "жду бой";
+    Scene scene = new Scene();
+
+    private int held;
+    private long lastDash = -9999, lastHazard = -9999, lastSoul = -9999;
+    private final float[] hx = new float[6], hy = new float[6];
+    private final long[] ht = new long[6];
+    private int hn, lastGrav = -1;
+    private boolean lastBlue;
+    private long steadySince;
+    private float steadyX, steadyY;
+
+    void reset() {
+        held = 0;
+        hn = 0;
+        model = null;
+        logN = 0;
+        tracker.reset();
+        lastHazard = lastSoul = -9999;
+        status = "жду бой";
+    }
+
+    int step(Frame f, long now) {
+        Scene s = vision.look(f, now);
+        scene = s;
+        if (!s.hasBox || !s.hasSoul) {
+            if (now - lastSoul > 400) {
+                tracker.reset();
+                hn = 0;
+                status = "жду атаку";
+            }
+            // сердце мигнуло - секунду ничего не держим
+            return idle(now);
+        }
+        lastSoul = now;
+        tracker.update(s, now);
+        for (Comp c : s.comps)
+            if (c.type != Comp.PLATFORM && c.known && c.hn >= 5 && Math.abs(c.vx) + Math.abs(c.vy) > 12) lastHazard = now;
+        if (!s.beams.isEmpty() || s.blue) lastHazard = now;
+        // широкая рамка без движения = меню, выбирает человек
+        if (s.w > 255 && now - lastHazard > 900) {
+            status = "меню: выбирай сам";
+            return idle(now);
+        }
+
+        if (s.blue != lastBlue || s.grav != lastGrav) hn = 0;
+        lastBlue = s.blue;
+        lastGrav = s.grav;
+        if (hn == hx.length) {
+            System.arraycopy(hx, 1, hx, 0, hn - 1);
+            System.arraycopy(hy, 1, hy, 0, hn - 1);
+            System.arraycopy(ht, 1, ht, 0, hn - 1);
+            hn--;
+        }
+        hx[hn] = s.sx;
+        hy[hn] = s.sy;
+        ht[hn++] = now;
+        learnWalk(s, now);
+        learnLatency(s, now);
+
+        long latMs = (long) (latency * 1000);
+        float vUp = s.blue ? trackV(s, now, latMs) : 0;
+        int steps = Math.max(1, Math.round(latency / Physics.DT * 2));
+        int[] pending = new int[steps];
+        for (int i = 0; i < steps; i++) pending[i] = keysAt(now - latMs + (long) ((i + 0.5f) * latMs / steps));
+        int before = keysAt(now - latMs - 5);
+        boolean dashOk = dashEnabled && s.blue && now - lastDash > 950;
+        int keys = planner.plan(s, vUp, held & 15, latency, dashOk, pending, before);
+        if ((keys & Planner.Z) != 0) lastDash = now;
+        if ((keys & 15) != (held & 15)) steadySince = 0;
+        if (prevQuiet && (keys & prevMask) != 0 && (keys & Planner.Z) == 0) {
+            onsetT = now;
+            onX = prevX;
+            onY = prevY;
+            prevQuiet = false;
+        }
+        held = keys;
+        log(now, keys);
+        status = (s.blue ? "синее " + "↓←↑→".charAt(s.grav) : "красное") + "  угроз: " + s.comps.size()
+                + (s.beams.isEmpty() ? "" : " +луч " + s.beams.size()) + (planner.danger > 60 ? "  !!!" : "");
+        return keys;
+    }
+
+    private int idle(long now) {
+        model = null;
+        log(now, 0);
+        return held = 0;
+    }
+
+    // журнал нажатий: что и когда бот попросил нажать
+    private final int[] logK = new int[64];
+    private final long[] logT = new long[64];
+    private int logN;
+
+    private void log(long t, int k) {
+        logK[logN & 63] = k;
+        logT[logN & 63] = t;
+        logN++;
+    }
+
+    private int keysAt(long t) {
+        for (int i = logN - 1; i >= 0 && i > logN - 60; i--) if (logT[i & 63] <= t) return logK[i & 63];
+        return 0;
+    }
+
+    private Planner.St model;
+    private long modelT;
+
+    /** Вертикальная скорость: модель прыжка, поправленная тем, что видно на экране. */
+    private float trackV(Scene s, long now, long latMs) {
+        Scene c = s.canonical();
+        Planner.St n = new Planner.St();
+        n.x = c.sx;
+        n.y = c.sy;
+        float dt = (now - modelT) / 1000f;
+        if (hn >= 2 && model != null && dt > 0.004f && dt < 0.2f) {
+            int g = s.grav;
+            float meas = (model.y - n.y) / dt * Physics.DT;
+            // нажатия могли смениться между кадрами - идём мелкими шагами
+            Planner.St q = model;
+            int parts = Math.max(1, Math.round(dt / 0.012f));
+            for (int i = 0; i < parts; i++) {
+                long a = modelT - latMs + (long) (dt * 1000 * i / parts), b = modelT - latMs + (long) (dt * 1000 * (i + 1) / parts);
+                q = planner.advance(c, q, Planner.toCanon(keysAt(b), g), Planner.toCanon(keysAt(a), g), dt / parts);
+            }
+            float err = q.y - n.y; // плюс - на экране сердце выше, чем думали
+            if (Math.abs(err) < 2.2f) n.v = q.v + 0.35f * err / (dt / Physics.DT);
+            else n.v = meas;
+        }
+        n.v = Math.max(-4.5f, Math.min(3.2f, n.v));
+        model = n;
+        modelT = now;
+        return n.v;
+    }
+
+    /** Меряем задержку: сколько прошло от «нажми» до того, как сердце сдвинулось. */
+    boolean autoLatency = true;
+    private long quietSince = -1, onsetT = -1;
+    private float onX, onY;
+
+    private void learnLatency(Scene s, long now) {
+        boolean side = s.blue && (s.grav == Scene.LEFT || s.grav == Scene.RIGHT);
+        int mask = !s.blue ? 15 : side ? Planner.U | Planner.D : Planner.L | Planner.R;
+        int k = held & mask;
+        float p = side ? s.sy : s.sx, q = s.blue ? 0 : s.sy;
+        if (onsetT >= 0) {
+            float d = Math.max(Math.abs(p - onX), Math.abs(q - onY));
+            if (now - onsetT > 400 || k == 0 || s.comps.stream().anyMatch(c -> c.type == Comp.PLATFORM)) {
+                onsetT = -1;
+            } else if (d >= 0.9f) {
+                float sample = (now - onsetT) / 1000f - d / ph.walk * Physics.DT;
+                if (autoLatency && sample > 0.02f && sample < 0.25f) latency += (sample - latency) * 0.3f;
+                onsetT = -1;
+            }
+        }
+        if (k != 0 || (held & Planner.Z) != 0) quietSince = -1;
+        else if (quietSince < 0) quietSince = now;
+        prevQuiet = quietSince >= 0 && now - quietSince > 150;
+        prevX = p;
+        prevY = q;
+        prevMask = mask;
+    }
+
+    private boolean prevQuiet;
+    private float prevX, prevY;
+    private int prevMask;
+
+    /** Меряем настоящую скорость ходьбы сердца, когда кнопка долго зажата. */
+    private void learnWalk(Scene s, long now) {
+        int k = held & 15;
+        boolean one = k == Planner.L || k == Planner.R || (!s.blue && (k == Planner.U || k == Planner.D));
+        if (s.blue && s.grav != Scene.DOWN && s.grav != Scene.UP) one = false;
+        if (!one || (held & Planner.Z) != 0 || now - lastDash < 500) {
+            steadySince = 0;
+            return;
+        }
+        if (steadySince == 0) {
+            steadySince = now;
+            return;
+        }
+        long t = now - steadySince;
+        if (t > 130 && steadyX < 0) {
+            steadyX = s.sx;
+            steadyY = s.sy;
+            steadyT = now;
+        } else if (t <= 130) steadyX = -1;
+        else if (now - steadyT > 100) {
+            boolean wall = s.sx < 6 || s.sy < 6 && !s.blue || s.sx > s.w - 7 || s.sy > s.h - 7 && !s.blue;
+            float d = Math.max(Math.abs(s.sx - steadyX), s.blue ? 0 : Math.abs(s.sy - steadyY));
+            float v = d / ((now - steadyT) / 1000f) * Physics.DT;
+            // на платформе скорость складывается с её движением - не учимся
+            boolean plat = false;
+            for (Comp c : s.comps) plat |= c.type == Comp.PLATFORM;
+            if (!wall && !plat && v > 1f && v < 4f) ph.walk += (v - ph.walk) * 0.25f;
+            steadySince = 0;
+        }
+    }
+
+    private long steadyT;
+}

@@ -1,0 +1,229 @@
+package com.leon.sansbot;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Ищет на кадре рамку боя, сердце, кости, платформы и бластеры. */
+final class Vision {
+    static final int NONE = 0, WHITE = 1, CYAN = 2, ORANGE = 3, GREEN = 4, SRED = 5, SBLUE = 6;
+
+    private int gw, gh;
+    private byte[] g = new byte[0];
+    private int[] mark = new int[0], stack = new int[0];
+    private int stamp;
+    private int[] lastBox;
+    private int lastBoxAge;
+
+    static int classify(int c) {
+        int r = c >> 16 & 255, gr = c >> 8 & 255, b = c & 255;
+        if (Math.max(r, Math.max(gr, b)) < 95) return NONE;
+        if (r > 175 && gr > 175 && b > 175) return WHITE;
+        if (r > 85 && gr < r * 0.33f && b < r * 0.33f) return SRED;
+        if (b > 110 && r < 70 && gr < b * 0.52f) return SBLUE;
+        if (b > 150 && gr > 120 && r < 150 && b - r > 70) return CYAN;
+        if (r > 190 && gr > 80 && gr < 215 && b < 110) return ORANGE;
+        if (gr > 95 && r < gr * 0.7f && b < gr * 0.7f) return GREEN;
+        return NONE;
+    }
+
+    Scene look(Frame f, long now) {
+        Scene s = new Scene();
+        float cs = f.h / 240f;
+        gw = (int) (f.w / cs);
+        gh = 240;
+        int n = gw * gh;
+        if (g.length != n) {
+            g = new byte[n];
+            mark = new int[n];
+            stack = new int[n];
+        }
+        for (int y = 0; y < gh; y++) {
+            int py = (int) ((y + 0.5f) * cs);
+            for (int x = 0; x < gw; x++) g[y * gw + x] = (byte) classify(f.get((int) ((x + 0.5f) * cs), py));
+        }
+        int[] box = findBox();
+        if (box == null && lastBox != null && lastBoxAge < 8) {
+            box = lastBox;
+            lastBoxAge++;
+        } else if (box != null) {
+            lastBox = box;
+            lastBoxAge = 0;
+        }
+        if (box == null) return s;
+        s.hasBox = true;
+        s.bx = box[0]; s.by = box[1];
+        s.w = box[2] - box[0] + 1; s.h = box[3] - box[1] + 1;
+
+        findSoul(s);
+        stamp++;
+        for (int y = s.by; y < s.by + s.h; y++)
+            for (int x = s.bx; x < s.bx + s.w; x++) {
+                int i = y * gw + x, t = g[i];
+                if (t == NONE || t == SBLUE || mark[i] == stamp) continue;
+                Comp c = fill(x, y, s.bx, s.by, s.bx + s.w - 1, s.by + s.h - 1, s.bx, s.by);
+                if (c.n < 5) continue;
+                c.born = now;
+                if (t == SRED) {
+                    // само сердце и его след от рывка - не угроза
+                    if (c.w() <= 10 && c.h() <= 10) continue;
+                    c.type = Comp.WHITE;
+                } else c.type = t == GREEN ? Comp.PLATFORM : t;
+                s.comps.add(c);
+            }
+        joinPlatforms(s);
+        findBlasters(s, now);
+        return s;
+    }
+
+    /** Белая окантовка платформы - часть платформы, а не кость. */
+    private static void joinPlatforms(Scene s) {
+        for (int i = s.comps.size() - 1; i >= 0; i--) {
+            Comp c = s.comps.get(i);
+            if (c.type != Comp.WHITE) continue;
+            for (Comp p : s.comps) {
+                if (p.type != Comp.PLATFORM) continue;
+                boolean flat = c.y1 >= p.y0 - 5 && c.y0 <= p.y1 + 5 && c.h() <= 8 && c.x0 >= p.x0 - 3 && c.x1 <= p.x1 + 3;
+                boolean tall = c.x1 >= p.x0 - 5 && c.x0 <= p.x1 + 5 && c.w() <= 8 && c.y0 >= p.y0 - 3 && c.y1 <= p.y1 + 3;
+                if ((flat && p.w() > p.h()) || (tall && p.h() > p.w())) {
+                    s.comps.remove(i);
+                    break;
+                }
+            }
+        }
+    }
+
+    private Comp fill(int x, int y, int ax, int ay, int bx, int by, int ox, int oy) {
+        byte t = g[y * gw + x];
+        int sp = 0, cnt = 0;
+        stack[sp++] = y * gw + x;
+        mark[y * gw + x] = stamp;
+        // stack используется и как очередь: прочитанные клетки остаются в начале
+        while (cnt < sp) {
+            int i = stack[cnt++], cx = i % gw, cy = i / gw;
+            for (int d = 0; d < 8; d++) {
+                int nx = cx + DX[d], ny = cy + DY[d];
+                if (nx < ax || ny < ay || nx > bx || ny > by) continue;
+                int j = ny * gw + nx;
+                if (g[j] != t || mark[j] == stamp) continue;
+                mark[j] = stamp;
+                stack[sp++] = j;
+            }
+        }
+        Comp c = new Comp();
+        c.type = t;
+        c.n = cnt;
+        c.xs = new int[cnt]; c.ys = new int[cnt];
+        c.x0 = c.y0 = 9999; c.x1 = c.y1 = -9999;
+        for (int k = 0; k < cnt; k++) {
+            int qx = stack[k] % gw - ox, qy = stack[k] / gw - oy;
+            c.xs[k] = qx; c.ys[k] = qy;
+            if (qx < c.x0) c.x0 = qx;
+            if (qx > c.x1) c.x1 = qx;
+            if (qy < c.y0) c.y0 = qy;
+            if (qy > c.y1) c.y1 = qy;
+        }
+        return c;
+    }
+
+    private static final int[] DX = {1, -1, 0, 0, 1, 1, -1, -1}, DY = {0, 0, 1, -1, 1, -1, 1, -1};
+
+    /** Рамка: две длинные белые линии друг под другом, соединённые по бокам. Возвращает внутренность. */
+    private int[] findBox() {
+        List<int[]> runs = new ArrayList<>();
+        for (int y = 20; y < gh; y++) {
+            int st = -1;
+            for (int x = 0; x <= gw; x++) {
+                boolean wh = x < gw && g[y * gw + x] == WHITE;
+                if (wh && st < 0) st = x;
+                if (!wh && st >= 0) {
+                    if (x - st >= 20) runs.add(new int[]{st, x - 1, y});
+                    st = -1;
+                }
+            }
+        }
+        int[] best = null;
+        int bestScore = -1;
+        for (int i = 0; i < runs.size(); i++) {
+            int[] a = runs.get(i);
+            for (int j = i + 1; j < runs.size(); j++) {
+                int[] b = runs.get(j);
+                if (b[2] - a[2] < 18 || Math.abs(a[0] - b[0]) > 1 || Math.abs(a[1] - b[1]) > 1) continue;
+                int side = 0, len = b[2] - a[2] + 1, in = 0, tot = 0;
+                for (int y = a[2]; y <= b[2]; y++) {
+                    if (g[y * gw + Math.max(a[0], b[0])] == WHITE) side++;
+                    if (g[y * gw + Math.min(a[1], b[1])] == WHITE) side++;
+                    for (int x = a[0] + 5; x < a[1] - 4; x += 3) {
+                        tot++;
+                        if (g[y * gw + x] == WHITE) in++;
+                    }
+                }
+                if (side < len * 2 * 0.75f || in > tot * 0.85f) continue;
+                int ax = Math.max(a[0], b[0]), bx = Math.min(a[1], b[1]), ay = a[2], by = b[2];
+                int soul = 0;
+                for (int y = ay; y <= by; y++)
+                    for (int x = ax; x <= bx; x++) {
+                        int t = g[y * gw + x];
+                        if (t == SRED || t == SBLUE) soul++;
+                    }
+                int score = (soul >= 12 ? 1000000 : 0) + (bx - ax) * (by - ay);
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = new int[]{ax + 3, ay + 3, bx - 3, by - 3};
+                }
+            }
+        }
+        return best;
+    }
+
+    private void findSoul(Scene s) {
+        stamp++;
+        Comp best = null;
+        int m = 1;
+        for (int y = s.by - m; y < s.by + s.h + m; y++)
+            for (int x = s.bx - m; x < s.bx + s.w + m; x++) {
+                int i = y * gw + x, t = g[i];
+                if ((t != SRED && t != SBLUE) || mark[i] == stamp) continue;
+                Comp c = fill(x, y, s.bx - m, s.by - m, s.bx + s.w - 1 + m, s.by + s.h - 1 + m, s.bx, s.by);
+                if (c.w() < 5 || c.h() < 5 || c.w() > 11 || c.h() > 11 || c.n < 18) continue;
+                if (best == null || c.n > best.n) best = c;
+            }
+        if (best == null) return;
+        s.hasSoul = true;
+        s.blue = best.type == SBLUE;
+        s.sx = (best.x0 + best.x1) / 2f;
+        s.sy = (best.y0 + best.y1) / 2f;
+        if (s.blue) {
+            // острый кончик сердца смотрит туда, куда тянет гравитация
+            int top = 0, bot = 0, lef = 0, rig = 0;
+            for (int k = 0; k < best.n; k++) {
+                float dx = best.xs[k] - s.sx, dy = best.ys[k] - s.sy;
+                if (dy < -1.4f) top++;
+                if (dy > 1.4f) bot++;
+                if (dx < -1.4f) lef++;
+                if (dx > 1.4f) rig++;
+            }
+            int v = top - bot, h = lef - rig;
+            if (Math.abs(v) >= Math.abs(h)) s.grav = v >= 0 ? Scene.DOWN : Scene.UP;
+            else s.grav = h > 0 ? Scene.RIGHT : Scene.LEFT;
+        }
+    }
+
+    private void findBlasters(Scene s, long now) {
+        int ax = Math.max(0, s.bx - 150), bx = Math.min(gw - 1, s.bx + s.w + 150);
+        // рамку и её содержимое не трогаем
+        for (int y = s.by - 4; y <= s.by + s.h + 3; y++)
+            for (int x = s.bx - 4; x <= s.bx + s.w + 3; x++)
+                if (x >= 0 && y >= 0 && x < gw && y < gh) mark[y * gw + x] = stamp;
+        for (int y = 0; y < gh; y++)
+            for (int x = ax; x <= bx; x++) {
+                int i = y * gw + x, t = g[i];
+                if ((t != WHITE && t != CYAN && t != ORANGE) || mark[i] == stamp) continue;
+                Comp c = fill(x, y, ax, 0, bx, gh - 1, s.bx, s.by);
+                if (c.w() < 13 || c.h() < 13 || c.w() > 62 || c.h() > 62) continue;
+                float dens = c.n / (float) (c.w() * c.h());
+                if (dens < 0.22f || dens > 0.93f) continue;
+                c.born = now;
+                s.blasters.add(c);
+            }
+    }
+}

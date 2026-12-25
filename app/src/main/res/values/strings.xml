@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Санс Бот</string>
+    <string name="acc_label">Санс Бот</string>
+    <string name="acc_desc">Бот нажимает кнопки игры, чтобы уворачиваться от атак, и показывает панель поверх игры.</string>
+</resources>

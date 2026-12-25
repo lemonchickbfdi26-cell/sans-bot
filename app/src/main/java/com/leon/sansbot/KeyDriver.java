@@ -1,0 +1,106 @@
+package com.leon.sansbot;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.graphics.Path;
+import android.os.Handler;
+
+/**
+ * Держит сразу несколько экранных кнопок. Android разрешает только короткие жесты,
+ * поэтому «удержание» собирается из кусочков по 24 мс, каждый продолжает предыдущий.
+ */
+final class KeyDriver {
+    private static final int N = 5;
+    private static final long SEG = 24;
+
+    private final AccessibilityService svc;
+    private final Handler h;
+    /** Центры кнопок на экране: ←, →, ↑, ↓, Z. */
+    volatile float[] pos;
+
+    private final GestureDescription.StrokeDescription[] cur = new GestureDescription.StrokeDescription[N];
+    private final boolean[] shifted = new boolean[N];
+    private volatile int want;
+    private boolean busy;
+    volatile int cancels;
+
+    KeyDriver(AccessibilityService s, Handler h) {
+        svc = s;
+        this.h = h;
+    }
+
+    void set(int keys) {
+        if (keys == want) return;
+        want = keys;
+        h.post(this::pump);
+    }
+
+    private void pump() {
+        if (busy) return;
+        int k = want;
+        GestureDescription.Builder b = new GestureDescription.Builder();
+        GestureDescription.StrokeDescription[] next = new GestureDescription.StrokeDescription[N];
+        int n = 0;
+        try {
+            // сначала продолжаем или отпускаем уже нажатые: если забыть хоть одну, Android отменит весь жест
+            for (int i = 0; i < N; i++) {
+                if (cur[i] == null) continue;
+                boolean hold = (k & (1 << i)) != 0;
+                GestureDescription.StrokeDescription s = cur[i].continueStroke(wiggle(i), 0, hold ? SEG : 2, hold);
+                b.addStroke(s);
+                n++;
+                if (hold) next[i] = s;
+            }
+            for (int i = 0; i < N; i++) {
+                if (cur[i] != null || (k & (1 << i)) == 0) continue;
+                GestureDescription.StrokeDescription s = new GestureDescription.StrokeDescription(wiggle(i), 0, SEG, true);
+                b.addStroke(s);
+                n++;
+                next[i] = s;
+            }
+            if (n == 0) return;
+            busy = svc.dispatchGesture(b.build(), cb, h);
+        } catch (RuntimeException e) {
+            busy = false;
+        }
+        if (!busy) {
+            drop();
+            return;
+        }
+        System.arraycopy(next, 0, cur, 0, N);
+    }
+
+    /** Палец чуть дрожит на 2 пикселя: совсем неподвижный кусочек жеста Android выбрасывает. */
+    private Path wiggle(int i) {
+        float x = pos[i * 2], y = pos[i * 2 + 1];
+        float a = shifted[i] ? x + 2 : x, c = shifted[i] ? x : x + 2;
+        shifted[i] = !shifted[i];
+        Path p = new Path();
+        p.moveTo(a, y);
+        p.lineTo(c, y);
+        return p;
+    }
+
+    private void drop() {
+        for (int i = 0; i < N; i++) {
+            cur[i] = null;
+            shifted[i] = false;
+        }
+        cancels++;
+        h.postDelayed(this::pump, 40);
+    }
+
+    private final AccessibilityService.GestureResultCallback cb = new AccessibilityService.GestureResultCallback() {
+        @Override
+        public void onCompleted(GestureDescription d) {
+            busy = false;
+            pump();
+        }
+
+        @Override
+        public void onCancelled(GestureDescription d) {
+            busy = false;
+            drop();
+        }
+    };
+}
