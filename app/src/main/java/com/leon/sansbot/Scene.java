@@ -15,6 +15,11 @@ final class Scene {
     List<Comp> comps = new ArrayList<>();
     /** Бластеры снаружи рамки. */
     List<Comp> blasters = new ArrayList<>();
+    /** Горящие колечки: возвращают рывок в воздухе. Это не угроза. */
+    List<Comp> rings = new ArrayList<>();
+    /** Есть ли в кадре платформы и с какой скоростью едет весь мир. */
+    boolean platforms;
+    float scroll;
     /** Предсказанные лучи: {x, y, dx, dy, полуширина, время начала (с), тип}. */
     List<float[]> beams = new ArrayList<>();
 

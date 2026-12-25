@@ -17,6 +17,8 @@ final class Vision {
 
     static int classify(int c) {
         int r = c >> 16 & 255, gr = c >> 8 & 255, b = c & 255;
+        // верхняя линия платформы тонкая и тёмная, на полупикселе она ещё тускнее
+        if (gr > 66 && r < gr * 0.7f && b < gr * 0.7f) return GREEN;
         if (Math.max(r, Math.max(gr, b)) < 95) return NONE;
         // белое в игре - ровно серое; оттенки бывают только у посторонних окошек
         if (r > 175 && gr > 175 && b > 175 && Math.max(r, Math.max(gr, b)) - Math.min(r, Math.min(gr, b)) <= 14) return WHITE;
@@ -24,7 +26,6 @@ final class Vision {
         if (b > 110 && r < 70 && gr < b * 0.52f) return SBLUE;
         if (b > 150 && gr > 120 && r < 150 && b - r > 70) return CYAN;
         if (r > 190 && gr > 80 && gr < 215 && b < 110) return ORANGE;
-        if (gr > 95 && r < gr * 0.7f && b < gr * 0.7f) return GREEN;
         return NONE;
     }
 
@@ -81,7 +82,20 @@ final class Vision {
                 } else c.type = t == GREEN ? Comp.PLATFORM : t;
                 s.comps.add(c);
             }
+        // платформы справа от рамки видно заранее - туда и надо лететь
+        for (int y = s.by; y < s.by + s.h; y++)
+            for (int x = s.bx + s.w + 4; x < Math.min(gw - 1, gx1 - 20); x++) {
+                int i = y * gw + x;
+                if (g[i] != GREEN || mark[i] == stamp) continue;
+                Comp c = fill(x, y, s.bx + s.w + 3, s.by, Math.min(gw - 1, gx1 - 20), s.by + s.h - 1, s.bx, s.by);
+                if (c.w() < 10 || c.h() > 6) continue;
+                c.type = Comp.PLATFORM;
+                c.born = now;
+                s.comps.add(c);
+            }
         joinPlatforms(s);
+        for (Comp c : s.comps) s.platforms |= c.type == Comp.PLATFORM && c.w() >= 9;
+        if (s.platforms && s.blue && s.grav == Scene.DOWN) sortRings(s);
         findBlasters(s, now);
         return s;
     }
@@ -119,6 +133,17 @@ final class Vision {
                 else if (r > 190 && gr < 70 && b < 70) red++;
             }
         if (yellow + red > 80) s.hp = yellow;
+    }
+
+    /** На атаках с платформами мелкое круглое - это кольца рывка или само сердце в рывке, а голубое - его след. */
+    private static void sortRings(Scene s) {
+        for (int i = s.comps.size() - 1; i >= 0; i--) {
+            Comp c = s.comps.get(i);
+            boolean small = c.type == Comp.WHITE && c.w() <= 9 && c.h() >= 4 && c.h() <= 9 && c.y0 > 1 && c.y1 < s.h - 3;
+            boolean line = c.type == Comp.WHITE && c.h() <= 2;
+            if (small && c.w() >= 6 && c.h() >= 5) s.rings.add(c);
+            if (small || line || c.type == Comp.CYAN) s.comps.remove(i);
+        }
     }
 
     /** Белая окантовка платформы - часть платформы, а не кость. */

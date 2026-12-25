@@ -261,7 +261,7 @@ public class BotService extends AccessibilityService {
     private float bone;
     private int savedMemory;
 
-    private File memoryFile() { return new File(getFilesDir(), "attacks.txt"); }
+    private File memoryFile() { return new File(getFilesDir(), "attacks2.txt"); }
 
     /** Атаки, которые бот запомнил в прошлых боях. */
     private void loadMemory() {
@@ -288,7 +288,7 @@ public class BotService extends AccessibilityService {
         for (Comp c : brain.scene.comps)
             if (c.type != Comp.PLATFORM && c.hn >= 8 && Math.abs(c.vx) > 20) bone = Math.abs(c.vx) * 2;
         JumpFit j = brain.fit;
-        return "атак знаю: " + (Memory.BUILT_IN + brain.memory.learned()) + "\n" + brain.lessons.brief() + "\nсбоев " + keys.cancels + ": " + keys.kinds[0] + "/" + keys.kinds[1] + "/" + keys.kinds[2] + "/" + keys.kinds[3]
+        return "атак знаю: " + (Memory.BUILT_IN + 2 + brain.memory.learned()) + ", рывков " + brain.dashes + "\n" + brain.lessons.brief() + "\nсбоев " + keys.cancels + ": " + keys.kinds[0] + "/" + keys.kinds[1] + "/" + keys.kinds[2] + "/" + keys.kinds[3]
                 + "\nкости " + Math.round(bone)
                 + "\nпрыжок " + j.lastHold + "→" + j.lastTop + "/" + j.lastAir;
     }
@@ -329,7 +329,8 @@ public class BotService extends AccessibilityService {
                     .append(" k").append(k).append(" t").append(brain.tap).append(brain.committed ? " c" : "")
                     .append(" d").append(Math.round(brain.planner.danger)).append(" L").append(Math.round(brain.latency * 1000))
                     .append(" J").append(brain.ph.jump).append(" W").append(brain.ph.walk).append(" G").append(brain.ph.grav).append(" C").append(brain.ph.cut).append(" H").append(s.hp).append(" E").append(Math.round(brain.lessons.lag() * 1000)).append(',').append(Math.round(brain.lessons.x()))
-                    .append(" M").append(brain.memory.knows() ? brain.memory.scripted() ? 2 : 1 : 0).append(',').append(Math.round(brain.memory.clock())).append(',').append(Math.round(brain.memory.miss * 10));
+                    .append(" M").append(brain.memory.knows() ? brain.memory.scripted() ? 2 : 1 : 0).append(',').append(Math.round(brain.memory.clock())).append(',').append(Math.round(brain.memory.miss * 10))
+                    .append(" P").append(brain.maps.known() ? 1 + brain.maps.which() : 0).append(',').append(Math.round(brain.maps.off())).append(',').append(brain.dashes);
             for (Comp c : s.comps) comp(c, '|');
             for (Comp c : s.blasters) comp(c, '*');
             if (keys.cancels != lastCancels) {

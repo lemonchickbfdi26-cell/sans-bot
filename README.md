@@ -8,5 +8,7 @@
 
 Проверка на компьютере без телефона (мини-симулятор боя):
 
-    javac -encoding UTF-8 -d out app/src/main/java/com/leon/sansbot/{Frame,Comp,Scene,Vision,Tracker,Physics,JumpFit,Lessons,Memory,Planner,Brain}.java test/com/leon/sansbot/Sim.java
-    java -cp out com.leon.sansbot.Sim 6
+    javac -encoding UTF-8 -d out app/src/main/java/com/leon/sansbot/{Frame,Comp,Scene,Vision,Tracker,Physics,JumpFit,Lessons,Memory,Maps,Route,Runner,Planner,Brain}.java test/com/leon/sansbot/Sim.java
+    java -cp out:app/src/main/resources com.leon.sansbot.Sim 6
+
+Таблицы для атак с платформами (`route0.gz`, `route1.gz`) пересчитываются так: добавь к списку файлов `test/com/leon/sansbot/Solve.java` и запусти `java -cp out com.leon.sansbot.Solve 0 0.05`, потом то же с `1`.

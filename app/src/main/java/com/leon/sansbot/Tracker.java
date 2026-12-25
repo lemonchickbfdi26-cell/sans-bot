@@ -13,6 +13,7 @@ final class Tracker {
     void reset() {
         prev = new ArrayList<>();
         prevB = new ArrayList<>();
+        scroll = 0;
         had = false;
     }
 
@@ -46,6 +47,7 @@ final class Tracker {
             if (c.x0 <= 6 && c.x1 < s.w / 2) c.vx = Math.abs(c.vx);
             else if (c.x1 >= s.w - 7 && c.x0 > s.w / 2) c.vx = -Math.abs(c.vx);
         }
+        scroll(s);
         prev = s.comps;
 
         match(prevB, s.blasters, now, 9999, 9999, false);
@@ -64,6 +66,36 @@ final class Tracker {
             float go = Math.abs(b.hx[b.hn - 1] - b.hx[b.hn - 3]) + Math.abs(b.hy[b.hn - 1] - b.hy[b.hn - 3]);
             if (dt <= 0 || go / dt > 45) continue;
             addBeam(s, b, now);
+        }
+    }
+
+    private float scroll;
+
+    /** На атаках с платформами едет весь мир целиком. По одной кости частого забора скорость не понять. */
+    private void scroll(Scene s) {
+        if (!s.blue || s.grav != Scene.DOWN) {
+            scroll = 0;
+            return;
+        }
+        List<Float> v = new ArrayList<>();
+        int low = 0;
+        for (Comp c : s.comps) {
+            if (c.type == Comp.PLATFORM && c.known && c.hn >= 3 && c.x0 > 0) v.add(c.vx);
+            if (c.type == Comp.WHITE && c.w() <= 6 && c.h() < 28 && c.y1 >= s.h - 2) low++;
+        }
+        if (v.size() > 0) {
+            java.util.Collections.sort(v);
+            float m = v.get(v.size() / 2);
+            if (m > -85 && m < -45) scroll = -60;
+            else if (scroll == 0 && m < -20) scroll = 0;
+        } else if (!s.platforms && low >= 4 && s.w > 170 && s.w < 190) scroll = -60;
+        else if (!s.platforms && low < 4) scroll = 0;
+        s.scroll = scroll;
+        if (scroll == 0) return;
+        for (Comp c : s.comps) {
+            c.vx = scroll;
+            c.vy = 0;
+            c.known = true;
         }
     }
 

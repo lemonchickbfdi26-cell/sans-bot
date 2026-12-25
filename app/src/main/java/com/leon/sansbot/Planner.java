@@ -22,6 +22,8 @@ final class Planner {
     int hop;
     /** Столько первых шагов прыжок начинать нельзя: предыдущий ещё не виден на экране. */
     int noJump;
+    /** Рывок уже потрачен, а земли или кольца ещё не было. */
+    boolean dashSpent;
     /** Куда сдвинуть место ожидания - этому бот учится. */
     float homeX;
     /** Для какой гравитации кнопка прыжка оказалась обратной. */
@@ -51,13 +53,61 @@ final class Planner {
         w = s.w; h = s.h;
         lat = latSec;
         raw = s0;
-        paint(s);
         hop = 0;
+        if (s.blue && s0.grav == Scene.DOWN && route != null && s0.platforms) return run(s0, vUp, held, dashOk, pending, prevKeys);
+        paint(s);
         if (!s.blue) return red(s, held, pending);
         int[] pc = new int[pending.length];
         for (int i = 0; i < pc.length; i++) pc[i] = toCanon(pending[i], s0.grav) | (pending[i] & Z);
         int keys = blue(s, vUp, toCanon(held, s0.grav), dashOk, pc, toCanon(prevKeys, s0.grav));
         return fromCanon(keys, s0.grav);
+    }
+
+    final Runner runner = new Runner();
+
+    /** Карта известна целиком: идём по таблице, картинка нужна только чтобы знать, где сердце. */
+    private int run(Scene s, float vUp, int held, boolean dashOk, int[] pending, int prevKeys) {
+        rings = new ArrayList<>();
+        plats = new ArrayList<>();
+        flat = true;
+        for (float[] i : Maps.world(world, off)) {
+            Comp c = new Comp();
+            c.type = (int) i[0];
+            c.x0 = Math.round(i[1]);
+            c.x1 = Math.round(i[2]);
+            c.y0 = s.h - (int) i[3];
+            c.y1 = s.h - 1 - (int) i[4];
+            c.vx = -60;
+            if (c.type == Comp.PLATFORM) plats.add(c);
+            if (c.type == Maps.RING) rings.add(c);
+        }
+        St a = start(s, vUp, pending, prevKeys);
+        a.dashUsed |= dashSpent || !dashOk;
+        for (int k = 0; k < Runner.SPAN; k++) {
+            float o = off - 60 * (lat + k * Physics.DT);
+            runner.see(k, Maps.world(world, o), Maps.top(world, o, s.h));
+        }
+        runner.set(a.x, h - a.y, a.v, a.ground, a.dashUsed);
+        int act = runner.choose(route, off - 60 * lat, (held & 3) != 0, held);
+        danger = runner.best;
+        int k = Runner.keys(act);
+        if (act >= 3 && act < Runner.D0) hop = Runner.HOLD[(act - 3) / 3];
+        return k;
+    }
+
+    private St start(Scene s, float vUp, int[] pending, int prevKeys) {
+        St a = new St();
+        a.x = clampX(s.sx);
+        a.y = clampY(s.sy);
+        a.v = vUp;
+        a.held = (prevKeys & U) != 0;
+        settle(a);
+        float f = lat / Physics.DT / Math.max(1, pending.length);
+        for (int i = 0; i < pending.length; i++) {
+            int p = pending[i];
+            step(a, -(pending.length - i - 1) * f, dir(p, L, R), (p & U) != 0 && (p & Z) == 0, 0, 0, f);
+        }
+        return a;
     }
 
     /** Продвигает модель сердца на dt секунд, чтобы сравнить с тем, что видно. */
@@ -72,7 +122,7 @@ final class Planner {
         a.held = (prevKeys & U) != 0;
         float n = dt / Physics.DT;
         int m = Math.max(1, Math.round(n));
-        for (int i = 0; i < m; i++) step(a, 0, dir(keys, L, R), (keys & U) != 0, 0, n / m);
+        for (int i = 0; i < m; i++) step(a, 0, dir(keys, L, R), (keys & U) != 0, 0, 0, n / m);
         return a;
     }
 
@@ -86,7 +136,7 @@ final class Planner {
     }
 
     private static int turn(int k, int g) {
-        int o = k & Z;
+        int o = k & (Z | AL | AR);
         boolean l = (k & L) != 0, r = (k & R) != 0, u = (k & U) != 0, d = (k & D) != 0;
         switch (g) {
             case Scene.UP: return o | (l ? L : 0) | (r ? R : 0) | (u ? D : 0) | (d ? U : 0);
@@ -128,7 +178,100 @@ final class Planner {
             }
     }
 
+    // мир едет целиком: рисуем его один раз, а время превращаем в сдвиг
+    private boolean flat;
+    private float scroll;
+    private int[] map = new int[0];
+    private int fw;
+    /** Что приедет из-за края, если эта карта знакома. */
+    List<Comp> ahead = new ArrayList<>();
+    boolean mapped;
+    /** Во сколько таблица оценивает то, что есть сейчас. */
+    float vNow;
+    /** Посчитанная заранее цена остатка атаки и сдвиг карты на этом кадре. */
+    Route route;
+    float off;
+    int[][] world;
+    private List<Comp> rings = new ArrayList<>();
+    /** На сколько шагов смотреть вперёд. */
+    private int hz = T;
+
+    private void paintFlat(Scene s) {
+        plats = new ArrayList<>();
+        rings = new ArrayList<>();
+        // обводка сердца тоже круглая - верим либо карте, либо тому, что подальше от сердца
+        for (Comp c : mapped ? ahead : s.rings)
+            if (mapped ? c.type == Maps.RING : Math.abs(s.sx - (c.x0 + c.x1) / 2f) > 11 || Math.abs(s.sy - (c.y0 + c.y1) / 2f) > 11) rings.add(c);
+        scroll = s.scroll;
+        sure = false;
+        hz = route != null ? 20 : 42;
+        fw = w + 110;
+        int n = (fw + 1) * (h + 1), st = fw + 1;
+        if (map.length != n) map = new int[n];
+        else Arrays.fill(map, 0);
+        int last = -1, top = h;
+        for (Comp c : s.comps) {
+            if (c.type == Comp.PLATFORM) {
+                plats.add(c);
+                continue;
+            }
+            for (int i = 0; i < c.n; i++) {
+                int x = c.xs[i], y = c.ys[i];
+                if (x >= 0 && y >= 0 && x < fw && y < h) map[(y + 1) * st + x + 1] = 1;
+            }
+            if (c.y1 >= h - 2 && c.x1 >= last) {
+                last = c.x1;
+                top = c.y0;
+            }
+        }
+        for (Comp c : ahead) {
+            if (c.type == Maps.RING) continue;
+            if (c.type == Comp.PLATFORM) {
+                boolean seen = false;
+                for (Comp p : plats) seen |= Math.abs(p.x0 - c.x0) < 5 && Math.abs(p.y0 - c.y0) < 3;
+                if (!seen) plats.add(c);
+            } else for (int y = c.y0; y <= c.y1; y++) for (int x = c.x0; x <= Math.min(fw - 1, c.x1); x++) map[(y + 1) * st + x + 1] = 1;
+        }
+        // карты нет - считаем, что забор костей снизу за краем рамки продолжается
+        if (!mapped && last > w - 16)
+            for (int y = Math.max(top, h - 40); y < h; y++) for (int x = last + 1; x < fw; x++) map[(y + 1) * st + x + 1] = 1;
+        for (int y = 1; y <= h; y++) {
+            int row = 0;
+            for (int x = 1; x <= fw; x++) {
+                row += map[y * st + x];
+                map[y * st + x] = row + map[(y - 1) * st + x];
+            }
+        }
+    }
+
+    private boolean touchFlat(float x, float y, int r) { return touchFlat(x, y, r, 0); }
+
+    /** more - на сколько клеток захватить ещё и справа: то, что вот-вот доедет. */
+    private boolean touchFlat(float x, float y, int r, int more) {
+        int x0 = Math.max(0, Math.round(x) - r), x1 = Math.min(fw, Math.round(x) + r + 1 + more);
+        int y0 = Math.max(0, Math.round(y) - r), y1 = Math.min(h, Math.round(y) + r + 1);
+        if (x0 >= x1 || y0 >= y1) return false;
+        int st = fw + 1;
+        return map[y1 * st + x1] - map[y0 * st + x1] - map[y1 * st + x0] + map[y0 * st + x0] > 0;
+    }
+
+    private float costFlat(int k, float x, float y) {
+        float q = x - scroll * (lat + k * Physics.DT), c = 0;
+        if (touchFlat(q, y, 5)) c = !touchFlat(q, y, 3) ? 3 : touchFlat(q, y, 2) ? 60 : 20;
+        // до последнего мига не тянем: если кость доедет сюда через несколько кадров, уходить пора уже сейчас
+        if (c == 0 && touchFlat(q, y, 3, SOON)) c = 1.5f;
+        if (x < 16) c += (16 - x) * 0.12f; // слева платформы кончаются
+        return c * (1 - 0.008f * k);
+    }
+
     private void paint(Scene s) {
+        flat = s.blue && s.platforms && s.scroll != 0;
+        rings = new ArrayList<>();
+        hz = T;
+        if (flat) {
+            paintFlat(s);
+            return;
+        }
         plats = new ArrayList<>();
         int n = (w + 1) * (h + 1);
         for (int kind = 0; kind < 4; kind++)
@@ -253,6 +396,7 @@ final class Planner {
     }
 
     private float cost(int k, float x, float y, boolean moving) {
+        if (flat) return costFlat(k, x, y);
         if (k >= T) k = T - 1;
         float c = 0;
         if (touch(0, k, x, y, 6)) {
@@ -345,21 +489,22 @@ final class Planner {
         boolean ground, held, dashUsed;
         int first;
         /** Сколько шагов подряд с самого начала держим прыжок. */
-        int up;
+        int up, end;
         boolean upEnd;
         /** Какая стрелка зажата: пока её не отпустишь, прыжок дойдёт до игры с опозданием. */
         int side;
     }
 
     /** Один шаг физики. k - номер шага (может быть отрицательным во время задержки). */
-    void step(St s, float k, int dx, boolean jump, float dash, float f) {
+    void step(St s, float k, int dx, boolean jump, float dash, float rise, float f) {
         float t = lat + k * Physics.DT;
-        float vx = dash != 0 ? dash : dx * ph.walk;
+        boolean fly = dash != 0 || rise != 0;
+        float vx = fly ? dash : dx * ph.walk;
         boolean start = jump && !s.held && s.ground;
         if (start) {
             s.v = ph.jump;
             s.ground = false;
-        } else if (dash != 0) s.v = 0;
+        } else if (fly) s.v = rise;
         else {
             if (!jump && s.v > ph.cut) s.v = ph.cut;
             s.v += Physics.accel(s.v) * ph.grav * f;
@@ -370,8 +515,8 @@ final class Planner {
         vx *= f;
         boolean gr = false;
         for (Comp p : plats) {
-            float top = p.y0 + p.vy * t - Physics.R, prevTop = top - p.vy * Physics.DT * f;
-            float a = p.x0 + p.vx * t - 2, b = p.x1 + p.vx * t + 2;
+            float top = p.y0 + p.vy * t - Physics.ON, prevTop = top - p.vy * Physics.DT * f;
+            float edge = flat ? 0 : 2, a = p.x0 + p.vx * t - edge, b = p.x1 + p.vx * t + edge;
             if (s.x < a || s.x > b) continue;
             if (s.v <= 0 && oy <= prevTop + 1.6f && y >= top - 0.6f) {
                 y = top;
@@ -391,10 +536,19 @@ final class Planner {
         }
         s.y = y;
         s.ground = gr;
+        if (gr) s.dashUsed = false;
+        for (Comp c : rings)
+            if (Math.abs(s.x - (c.x0 + c.x1) / 2f - c.vx * t) < 8 && Math.abs(s.y - (c.y0 + c.y1) / 2f) < 8) s.dashUsed = false;
         s.x = clampX(s.x + vx);
     }
 
-    private static final int[] ACT = {0, L, R, U, U | L, U | R, Z | L, Z | R};
+    static int LATE = 3, SOON = 9;
+    /** Куда идти сразу после рывка: эту стрелку бот нажмёт заранее. */
+    static final int AL = 32, AR = 64;
+    /** Шагов после рывка, пока бот снова не увидел сердце и не нажал кнопку. */
+    private static final int BLIND = 6;
+    private static final int[] ACT = {0, L, R, U, U | L, U | R, Z | L, Z | R, Z | U | R, Z | U | L, Z | U,
+            Z | L | AL, Z | R | AL, Z | U | R | AL, Z | U | L | AL, Z | U | AL, Z | L | AR, Z | R | AR, Z | U | R | AR, Z | U | L | AR, Z | U | AR};
 
     private int blue(Scene s, float vUp, int held, boolean dashOk, int[] pending, int prevKeys) {
         St a = new St();
@@ -406,7 +560,7 @@ final class Planner {
         float f = lat / Physics.DT / Math.max(1, pending.length);
         for (int i = 0; i < pending.length; i++) {
             int p = pending[i], dx = dir(p, L, R);
-            step(a, -(pending.length - i - 1) * f, dx, (p & U) != 0, (p & Z) != 0 ? dx * ph.dash : 0, f);
+            step(a, -(pending.length - i - 1) * f, dx, (p & U) != 0 && (p & Z) == 0, 0, 0, f);
         }
 
         // отпускание могло уйти только что - продолжать этот прыжок уже нельзя
@@ -414,7 +568,9 @@ final class Planner {
         a.side = held & 3;
 
         // первые шаги просчитываем точнее: от одного кадра зависит высота низкого прыжка
-        final int fine = 6, layers = fine + (T - fine) / 2;
+        a.dashUsed |= dashSpent;
+        vNow = flat && route != null ? route.cost(off + scroll * lat, a.x, h - a.y, a.v, a.ground, a.dashUsed) : 0;
+        final int fine = 6, layers = fine + (hz - fine) / 2;
         List<java.util.HashMap<Long, St>> maps = new ArrayList<>();
         for (int i = 0; i <= layers; i++) maps.add(new java.util.HashMap<>());
         maps.get(0).put(0L, a);
@@ -431,7 +587,9 @@ final class Planner {
                 for (int act : ACT) {
                     boolean dash = (act & Z) != 0;
                     if (dash && (!dashOk || p.dashUsed)) continue;
-                    boolean j = (act & U) != 0;
+                    boolean j = (act & U) != 0 && !dash;
+                    // «прыгну на следующем кадре» легко превращается в «поздно»: либо сейчас, либо не раньше чем через три
+                    if (flat && k > 0 && k <= LATE && (dash || j && !p.held)) continue;
                     if (j && !p.held && k < noJump) continue;
                     if (j && !p.held && p.side != 0) continue;
                     if (j && !p.held && !p.ground) continue; // в воздухе прыгать нельзя
@@ -439,28 +597,52 @@ final class Planner {
                     St q = new St();
                     q.x = p.x; q.y = p.y; q.v = p.v; q.c = p.c;
                     q.ground = p.ground; q.held = p.held; q.dashUsed = p.dashUsed || dash;
-                    int len = dash ? 6 : mac;
-                    if (dash) q.c += 30;
+                    // зажатые кнопки перед рывком надо отпустить - это ещё один шаг полёта по-старому
+                    int pre = dash && (p.side != 0 || p.held) ? 1 : 0;
+                    int len = dash ? pre + Physics.DASH_WAIT + Physics.DASH_STEPS + BLIND : mac;
+                    if (dash) q.c += route != null ? 5 : 9;
                     if (dx != 0) q.c += 0.05f;
                     // не гулять без причины: в центре безопаснее всего
-                    q.c += (sure ? 0.02f : 0.008f) * len * Math.abs(p.x - w / 2f - homeX);
-                    if (j) q.c += 0.06f;
+                    if (!flat || route == null) q.c += (sure ? 0.02f : 0.008f) * len * Math.abs(p.x - w / 2f - homeX);
+                    if (flat && !p.ground) q.c += 0.02f * len;
+                    if (j) q.c += flat && p.v < 0.3f && !p.ground ? 0.4f : 0.06f; // падая, держать прыжок незачем: его потом заново не нажать
                     for (int e = 0; e < len; e++) {
                         float px = q.x, py = q.y;
-                        boolean d = dash && e < Physics.DASH_STEPS;
-                        step(q, k + e, dx, j, d ? dx * ph.dash : 0, 1);
+                        if (dash) {
+                            if (e >= len - BLIND) {
+                                // рывок кончился, но бот это ещё не разглядел: летим сами по себе
+                                if (e == len - BLIND) q.v = q.ground ? 0 : 0.3f;
+                                step(q, k + e, dir(act, AL, AR), false, 0, 0, 1);
+                                if (k + e < hz || flat) q.c += cost(k + e, q.x, q.y, true);
+                                continue;
+                            }
+                            if (e < pre) {
+                                step(q, k + e, 0, false, 0, 0, 1);
+                                q.c += cost(k + e, q.x, q.y, true);
+                                continue;
+                            }
+                            boolean up = (act & U) != 0, go = e >= pre + Physics.DASH_WAIT;
+                            float sp = !go ? 0 : up && dx != 0 ? Physics.DASH_X : Physics.DASH;
+                            if (e == pre) q.dashUsed = true;
+                            step(q, k + e, 0, false, dx * sp, !up || !go ? 0.001f : dx != 0 ? Physics.DASH_Y : Physics.DASH, 1);
+                        } else step(q, k + e, dx, j, 0, 0, 1);
                         boolean mv = Math.abs(q.x - px) > 0.3f || Math.abs(q.y - py) > 0.3f;
-                        if (k + e < T) q.c += cost(k + e, q.x, q.y, mv);
+                        if (k + e < hz || flat) q.c += cost(k + e, q.x, q.y, mv);
                     }
-                    q.side = act & 3;
+                    if (dash) {
+                        q.held = false;
+                    }
+                    q.side = dash ? 0 : act & 3;
+                    q.end = k + len;
                     q.first = m == 0 ? act : p.first;
                     q.up = p.up;
                     q.upEnd = p.upEnd || !j;
                     if (!q.upEnd) q.up += len;
-                    if (m == 0 && (act & 7) != (held & 7)) q.c += (act & 3) != 0 && (held & 3) != 0 ? 0.9f : 0.35f;
+                    if (m == 0 && (act & 7) != (held & 7)) q.c += flat ? 0.02f : (act & 3) != 0 && (held & 3) != 0 ? 0.9f : 0.35f;
                     long key = ((long) Math.round(q.x / 1.5f) << 40) | ((long) Math.round(q.y) << 24)
                             | ((long) (Math.round(q.v * 2) + 64) << 5) | (q.held ? 1 : 0) | (q.ground ? 2 : 0) | (q.dashUsed ? 4 : 0) | (q.side != 0 ? 8 : 0);
-                    java.util.HashMap<Long, St> to = maps.get(Math.min(layers, dash ? layerAt(k + 6, fine) : m + 1));
+                    if (q.end > hz) key |= (long) (q.end - hz) << 56;
+                    java.util.HashMap<Long, St> to = maps.get(Math.min(layers, dash ? layerAt(k + len, fine) : m + 1));
                     St o = to.get(key);
                     if (o == null || q.c < o.c) to.put(key, q);
                 }
@@ -468,7 +650,7 @@ final class Planner {
         St best = null;
         float bc = 1e9f;
         for (St q : cur) {
-            float c = q.c + 0.07f * Math.abs(q.x - w / 2f - homeX) + (q.ground ? 0 : 0.3f);
+            float c = flat && route != null ? q.c + route.cost(off + scroll * (lat + q.end * Physics.DT), q.x, h - q.y, q.v, q.ground, q.dashUsed) : q.c + 0.07f * Math.abs(q.x - w / 2f - homeX) + (q.ground ? 0 : flat ? q.dashUsed ? 9 : 3 : 0.3f);
             if (c < bc) {
                 bc = c;
                 best = q;
@@ -487,13 +669,21 @@ final class Planner {
         if (a.y >= h - Physics.R - 1.7f) a.y = h - Physics.R;
     }
 
+    /** Стоит ли сердце на полу или платформе прямо сейчас. */
+    boolean stands(Scene s) {
+        if (s.sy >= s.h - Physics.R - 1.7f) return true;
+        for (Comp p : s.comps)
+            if (p.type == Comp.PLATFORM && s.sx >= p.x0 - 3 && s.sx <= p.x1 + 3 && Math.abs(p.y0 - Physics.ON - s.sy) < 1.6f) return true;
+        return false;
+    }
+
     boolean isGround(St a) {
         return Math.abs(a.v) < 0.6f && (a.y >= h - Physics.R - 1.7f || onPlatform(a.x, a.y));
     }
 
     private boolean onPlatform(float x, float y) {
         for (Comp p : plats)
-            if (x >= p.x0 - 3 && x <= p.x1 + 3 && Math.abs(p.y0 - Physics.R - y) < 2f) return true;
+            if (x >= p.x0 - 3 && x <= p.x1 + 3 && Math.abs(p.y0 - Physics.ON - y) < 2f) return true;
         return false;
     }
 }

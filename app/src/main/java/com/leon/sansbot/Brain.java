@@ -8,6 +8,7 @@ final class Brain {
     final Planner planner = new Planner(ph);
     final Lessons lessons = new Lessons();
     final Memory memory = new Memory();
+    final Maps maps = new Maps();
     private int hp = -1, hpLow, hpLast;
 
     /** Задержка от кадра до реакции игры, секунды. */
@@ -18,6 +19,10 @@ final class Brain {
 
     private int held;
     private long lastDash = -9999, lastHazard = -9999, lastSoul = -9999;
+    private long flyUntil;
+    private int after;
+    private boolean spent;
+    int dashes;
     private final float[] hx = new float[6], hy = new float[6];
     private final long[] ht = new long[6];
     private int hn, lastGrav = -1;
@@ -25,13 +30,22 @@ final class Brain {
     private long steadySince;
     private float steadyX, steadyY;
 
+    Brain() {
+        // таблицы большие, распаковываем заранее и не в главном потоке
+        new Thread(() -> {
+            Route.get(0);
+            Route.get(1);
+        }).start();
+    }
+
     void reset() {
         held = 0;
         hn = 0;
         model = null;
         logN = 0;
         tap = 0;
-        commitUntil = jumpAgain = 0;
+        commitUntil = jumpAgain = flyUntil = 0;
+        spent = false;
         fit.cancel();
         lessons.finish();
         memory.finish();
@@ -61,11 +75,33 @@ final class Brain {
             return idle(now);
         }
         if (!guess) lastSoul = now;
+        if (now < flyUntil) {
+            if (now >= flyUntil - (long) (latency * 1000) - 30 && after != 0 && now >= commitUntil) {
+                // стрелку на выход из рывка жмём заранее, с учётом задержки
+                tap = 0;
+                committed = false;
+                held = after;
+                log(now, held);
+                hn = 0;
+                model = null;
+                return held;
+            }
+            // летим рывком: сердце белеет и оставляет копии, верить глазам пока нельзя
+            hn = 0;
+            model = null;
+            // нажатие уже отправлено: второй раз его слать нельзя, иначе пустое затрёт рывок
+            tap = 0;
+            committed = now < commitUntil;
+            if (!committed) held = 0;
+            status = "РЫВОК!";
+            return held;
+        }
         lessons.see(s, now);
         watchHp(s);
         planner.homeX = lessons.x();
         if (s.blue) planner.calm = true;
-        if (!guess) {
+        if (s.platforms) memory.drop();
+        else if (!guess) {
             java.util.List<int[]> seen = new java.util.ArrayList<>();
             for (Comp c : s.comps) seen.add(new int[]{c.type, c.x0, c.x1, c.y0, c.y1});
             memory.see(s, seen, now);
@@ -74,6 +110,15 @@ final class Brain {
         for (Comp c : s.comps)
             if (c.type != Comp.PLATFORM && c.known && c.hn >= 5 && Math.abs(c.vx) + Math.abs(c.vy) > 12) lastHazard = now;
         if (!s.beams.isEmpty() || s.blue) lastHazard = now;
+        if (s.platforms && s.scroll != 0) planner.ahead = maps.beyond(s, now);
+        else {
+            maps.reset();
+            planner.ahead = new java.util.ArrayList<>();
+        }
+        planner.mapped = maps.known();
+        planner.route = maps.known() ? Route.get(maps.which()) : null;
+        planner.off = maps.off();
+        planner.world = maps.which() == 0 ? Maps.LOW : Maps.HIGH;
         // широкая рамка без движения = меню, выбирает человек
         if (s.w > 255 && now - lastHazard > 900) {
             status = "меню: выбирай сам";
@@ -120,14 +165,40 @@ final class Brain {
         // рывок нужен только на платформах; среди костей он уносит из безопасного центра
         boolean plat = false;
         for (Comp c : s.comps) plat |= c.type == Comp.PLATFORM;
-        boolean dashOk = dashEnabled && plat && s.blue && now - lastDash > 950;
+        boolean dashOk = dashEnabled && plat && s.blue && now - lastDash > 420;
+        Scene k0 = s;
+        if (plat && s.blue && s.grav == Scene.DOWN) {
+            if (planner.stands(k0) && now - lastDash > 420) spent = false;
+            for (Comp c : maps.known() ? planner.ahead : new java.util.ArrayList<Comp>()) if (c.type == Maps.RING && Math.abs(s.sx - (c.x0 + c.x1) / 2f) < 8 && Math.abs(s.sy - (c.y0 + c.y1) / 2f) < 8) spent = false;
+        } else spent = false;
+        planner.dashSpent = spent;
         if (memory.drill() && s.blue) return drill(s, now);
         planner.noJump = now < jumpAgain ? (int) Math.ceil((jumpAgain - now) / 33.4) : 0;
         int keys = planner.plan(s, vUp, held & 15, latency, dashOk, pending, before);
         // пока держим длинный прыжок, стороны не меняем: смена кнопок оборвала бы прыжок
         int up = s.blue ? Planner.fromCanon(Planner.U, s.grav) : 0;
-        if ((held & up) != 0 && (keys & up) != 0) keys = held & 15;
-        if ((keys & Planner.Z) != 0) lastDash = now;
+        if ((held & up) != 0 && (keys & up) != 0 && (keys & Planner.Z) == 0 && planner.route == null) keys = held & 15;
+        if ((keys & Planner.Z) != 0) {
+            after = (keys & Planner.AL) != 0 ? Planner.L : (keys & Planner.AR) != 0 ? Planner.R : 0;
+            keys &= 31;
+            // рывок - одно цельное нажатие: стрелки и Z вместе, и ничем его не перебиваем
+            lastDash = now;
+            spent = true;
+            tap = 110;
+            jumpKey = 31;
+            committed = false;
+            commitUntil = now + tap;
+            flyUntil = now + (long) (latency * 1000) + (Physics.DASH_WAIT + Physics.DASH_STEPS) * 33 + 30;
+            log(now, keys);
+            held = 0;
+            log(commitUntil, 0);
+            fit.cancel();
+            onsetT = -1;
+            steadySince = 0;
+            dashes++;
+            status = "РЫВОК!";
+            return keys;
+        }
         if ((keys & 15) != (held & 15)) steadySince = 0;
         if (prevQuiet && (keys & prevMask) != 0 && (keys & Planner.Z) == 0) {
             onsetT = now;
@@ -147,7 +218,7 @@ final class Brain {
             fit.press(now, tap);
             jumpAgain = now + 330;
         }
-        status = (memory.knows() ? "помню! " : "") + (s.blue ? "синее " + "↓←↑→".charAt(s.grav) : "красное") + "  угроз: " + s.comps.size()
+        status = (maps.known() ? "по карте! " : memory.knows() ? "помню! " : "") + (s.blue ? "синее " + "↓←↑→".charAt(s.grav) : "красное") + "  угроз: " + s.comps.size()
                 + (s.beams.isEmpty() ? "" : " +луч " + s.beams.size()) + (planner.danger > 60 ? "  !!!" : "");
         return keys;
     }
