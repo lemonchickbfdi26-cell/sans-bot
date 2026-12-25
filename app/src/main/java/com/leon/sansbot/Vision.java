@@ -37,9 +37,11 @@ final class Vision {
             mark = new int[n];
             stack = new int[n];
         }
+        // игра занимает 4:3 посередине; слева от неё - панелька самого бота, её не читаем
+        int gx0 = gw / 2 - gh * 2 / 3, gx1 = gw / 2 + gh * 2 / 3 + 20;
         for (int y = 0; y < gh; y++) {
             int py = (int) ((y + 0.5f) * cs);
-            for (int x = 0; x < gw; x++) g[y * gw + x] = (byte) classify(f.get((int) ((x + 0.5f) * cs), py));
+            for (int x = 0; x < gw; x++) g[y * gw + x] = x < gx0 || x > gx1 ? NONE : (byte) classify(f.get((int) ((x + 0.5f) * cs), py));
         }
         int[] box = findBox();
         if (box == null && lastBox != null && lastBoxAge < 8) {

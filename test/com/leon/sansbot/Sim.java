@@ -14,7 +14,7 @@ public class Sim {
     List<Ob> obs = new ArrayList<>();
     boolean blue; int grav = 0;
     float x, y, v; boolean ground, jumpHeld; float dashT = 0, dashCd = 0; int dashDir;
-    float walk = 4, gscale = 1; // пикс за 1/30 c
+    float walk = 4, gscale = 1, jump = 6; // пикс за 1/30 c
     float dur;
 
     void rect(float x0, float y0, float x1, float y1, int c) { // игровые координаты экрана 640x480
@@ -74,7 +74,7 @@ public class Sim {
             float mv = s * walk * dt;
             if (dashT > 0) { dashT -= 1 / 60f; mv = dashDir * 10 * dt; v = 0; }
             else {
-                if (up && !jumpHeld && ground) v = 6;
+                if (up && !jumpHeld && ground) v = jump;
                 else if (!ground || v != 0) {
                     if (!up && v > 1) v = 1;
                     v -= (v > 4 ? 0.2f : v > 1 ? 0.5f : v > -0.5f ? 0.2f : v > -8 ? 0.6f : 0) * dt * gscale;
@@ -108,7 +108,7 @@ public class Sim {
     void box(float w, float h) { bw = w; bh = h; bx = 320 - w / 2; by = 390 - h; x = w / 2; y = h / 2; }
 
     static final String[] NAMES = {"красное: ряды костей с дырками", "красное: бластеры с боков", "синее: прыжки в дырки", "синее: голубая+белая кость",
-            "синее вбок: гравитация вправо", "синее вверх: гравитация вверх", "платформы над костями", "красное: голубые/оранжевые лучи", "красное: встречные стены + бластеры"};
+            "синее вбок: гравитация вправо", "синее вверх: гравитация вверх", "платформы над костями", "красное: голубые/оранжевые лучи", "красное: встречные стены + бластеры", "ТВОЯ АТАКА: встречные кости, дырка 22", "то же быстрее", "то же сверху (вверх ногами)"};
 
     void setup(int a, Random r) {
         hitT = -9; hits = 0; dur = 8;
@@ -134,6 +134,10 @@ public class Sim {
                 for (int i = 0; i < 5; i++) { float t = 1 + i * 1.4f; int c = r.nextBoolean() ? CY : OR; Ob b = add(-90, 30, 60, 60, 0, 0, c); b.harmless = true; b.from = t; b.to = t + 1.1f; Ob l = add(0, 10, 165, 120, 0, 0, c); l.from = t + 0.7f; l.to = t + 1.1f; } break;
             case 8: box(165, 140); case1(r, 1.8f);
                 for (int i = 0; i < 8; i++) { float st = 165 + (1 + i) * 80; add(st, 0, 8, 45, -60, 0, WH); add(-8 - (1 + i) * 80, 95, 8, 45, 60, 0, WH); } break;
+            case 9: case 10: case 11: box(242, 130); blue = true; { float sp = a == 10 ? 180 : 130; boolean inv = a == 11; if (inv) grav = 2;
+                for (int i = 0; i < 9; i++) for (int d = -1; d <= 1; d += 2) { float st = 121 - d * (121 + 20 + i * 100 + sp * .8f);
+                    float t0 = inv ? 0 : 112, t1 = inv ? 18 : 130, b0 = inv ? 40 : 0, b1 = inv ? 130 : 90;
+                    add(st - 5, t0, 10, t1 - t0, d * sp, 0, WH); add(st - 5, b0, 10, b1 - b0, d * sp, 0, WH); } } break;
         }
     }
     void case1(Random r, float every) {
@@ -148,7 +152,7 @@ public class Sim {
 
     /** bot=0 - стоять, 1 - бот */
     static int[] run(int a, long seed, boolean bot, float delay, float walkK, float gK, float fps) {
-        Sim s = new Sim(); s.setup(a, new Random(seed)); s.walk *= walkK; s.gscale = gK;
+        Sim s = new Sim(); s.setup(a, new Random(seed)); s.walk *= walkK; s.gscale = gK > 0 ? gK : 1; if (gK < 0) s.jump *= -gK;
         Brain b = new Brain();
         TreeMap<Float, Integer> q = new TreeMap<>();
         int keys = 0; float nextF = 0; long ns = 0; int nf = 0; Random jit = new Random(seed);
@@ -161,28 +165,32 @@ public class Sim {
                 long z = System.nanoTime();
                 int k = b.step(f, (long) (t * 1000) + 1000);
                 ns += System.nanoTime() - z; nf++;
-                q.put(t + delay + jit.nextFloat() * 0.02f - 0.01f, k);
+                float at = t + delay + jit.nextFloat() * 0.02f - 0.01f;
+                if (b.tap > 0) { q.put(at, k); q.put(at + b.tap / 1000f, k & ~b.jumpKey); }
+                else if (!b.committed) q.put(at, k);
                 nextF = t + 1 / fps;
-                if (a == dbgA && seed == dbgS) System.out.printf("t=%.2f x=%.0f y=%.0f v=%.1f g=%b keys=%d hits=%d %s dang=%.0f walk=%.2f%n", t, s.x, s.y, s.v, s.ground, k, s.hits, b.status, b.planner.danger, b.ph.walk);
+                if (a == dbgA && seed == dbgS) System.out.printf("t=%.2f x=%.0f y=%.0f v=%.1f g=%b keys=%d hits=%d %s dang=%.0f walk=%.2f lat=%.3f J=%.2f tap=%d %s%n", t, s.x, s.y, s.v, s.ground, k, s.hits, b.status, b.planner.danger, b.ph.walk, b.latency, b.ph.jump, b.tap, near(b));
             }
         }
-        return new int[]{s.hits, nf == 0 ? 0 : (int) (ns / nf / 1000)};
+        return new int[]{s.hits, nf == 0 ? 0 : (int) (ns / nf / 1000), Math.round(b.ph.jump * 100)};
     }
+    static String near(Brain b) { String o = ""; for (Comp c : b.scene.comps) o += " " + c.x0 + ".." + c.x1 + "/" + c.y0 + "-" + c.y1 + "@" + Math.round(c.vx); return o; }
     static int dbgA = -1; static long dbgS = -1;
 
     public static void main(String[] x) {
         System.setOut(new java.io.PrintStream(System.out, true, java.nio.charset.StandardCharsets.UTF_8));
-        if (x.length > 1) { dbgA = Integer.parseInt(x[0]); dbgS = Long.parseLong(x[1]); run(dbgA, dbgS, true, .085f, 1, 1, 25); return; }
+        int from = x.length == 3 ? Integer.parseInt(x[1]) : 0;
+        if (x.length == 2) { dbgA = Integer.parseInt(x[0]); dbgS = Long.parseLong(x[1]); run(dbgA, dbgS, true, .126f, 1, 1, 30); return; }
         int N = x.length > 0 ? Integer.parseInt(x[0]) : 12;
-        System.out.println("попаданий в среднем за 8 секунд: без бота | бот | бот, задержка 130мс | бот, сердце быстрее на 15% | гравитация +15% | мс на кадр");
-        for (int a = 0; a < NAMES.length; a++) {
+        System.out.println("попаданий в среднем за 8 секунд: без бота | бот | бот, задержка 126мс | бот, сердце быстрее на 15% | прыжок сильнее на 15% | мс на кадр");
+        for (int a = from; a < NAMES.length; a++) {
             float[] m = new float[5]; int us = 0;
             for (int i = 0; i < N; i++) {
-                m[0] += run(a, i, false, 0, 1, 1, 25)[0];
-                int[] z = run(a, i, true, .085f, 1, 1, 25); m[1] += z[0]; us += z[1];
-                m[2] += run(a, i, true, .13f, 1, 1, 25)[0];
-                m[3] += run(a, i, true, .085f, 1.15f, 1, 25)[0];
-                m[4] += run(a, i, true, .085f, 1, 1.15f, 25)[0];
+                m[0] += run(a, i, false, 0, 1, 1, 30)[0];
+                int[] z = run(a, i, true, .085f, 1, 1, 30); m[1] += z[0]; us += z[1];
+                m[2] += run(a, i, true, .126f, 1, 1, 30)[0];
+                m[3] += run(a, i, true, .085f, 1.15f, 1, 30)[0];
+                m[4] += run(a, i, true, .085f, 1, -1.15f, 30)[0];
             }
             System.out.printf("%-38s %.1f | %.1f | %.1f | %.1f | %.1f | %.1f%n", NAMES[a], m[0] / N, m[1] / N, m[2] / N, m[3] / N, m[4] / N, us / 1000f / N);
         }

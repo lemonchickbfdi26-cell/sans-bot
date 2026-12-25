@@ -1,14 +1,18 @@
 package com.leon.sansbot;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -19,6 +23,8 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import java.io.OutputStream;
 
 /** Панелька поверх игры и главный цикл бота. */
 public class BotService extends AccessibilityService {
@@ -52,8 +58,9 @@ public class BotService extends AccessibilityService {
         ui = new Handler(getMainLooper());
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         prefs = getSharedPreferences("sansbot", MODE_PRIVATE);
-        brain.latency = prefs.getFloat("lat", brain.latency);
+        brain.latency = prefs.getFloat("lat2", brain.latency);
         brain.ph.walk = prefs.getFloat("walk", brain.ph.walk);
+        brain.ph.jump = prefs.getFloat("jump", brain.ph.jump);
         brain.dashEnabled = prefs.getBoolean("dash", true);
         keyThread = new HandlerThread("keys");
         keyThread.start();
@@ -67,7 +74,7 @@ public class BotService extends AccessibilityService {
         wm.getDefaultDisplay().getRealMetrics(dm);
         float w = Math.max(dm.widthPixels, dm.heightPixels), h = Math.min(dm.widthPixels, dm.heightPixels);
         float[] p = new float[10];
-        for (int i = 0; i < 10; i++) p[i] = prefs.getFloat("p" + i, DEF[i]) * (i % 2 == 0 ? w : h);
+        for (int i = 0; i < 10; i++) p[i] = Math.round(prefs.getFloat("p" + i, DEF[i]) * (i % 2 == 0 ? w : h));
         keys.pos = p;
     }
 
@@ -79,6 +86,9 @@ public class BotService extends AccessibilityService {
         Button b = new Button(this);
         b.setText(t);
         b.setTextSize(13);
+        // тёмные, чтобы бот не путал их с белой рамкой боя
+        b.setBackgroundColor(0xFF3A3A3A);
+        b.setTextColor(Color.LTGRAY);
         b.setAllCaps(false);
         b.setPadding(dp(4), 0, dp(4), 0);
         b.setMinWidth(0);
@@ -162,13 +172,16 @@ public class BotService extends AccessibilityService {
         keys.set(0);
         play.setText("▶ Старт");
         info.setText("выключен");
-        prefs.edit().putFloat("lat", brain.latency).putFloat("walk", brain.ph.walk).apply();
+        prefs.edit().putFloat("lat2", brain.latency).putFloat("walk", brain.ph.walk).putFloat("jump", brain.ph.jump).apply();
     }
 
     private void run() {
         long seq = -1, lastFrame = SystemClock.uptimeMillis(), lastUi = 0;
         int frames = 0;
         brain.reset();
+        synchronized (log) {
+            log.setLength(0);
+        }
         try {
             while (running) {
                 CaptureService cap = CaptureService.instance;
@@ -191,7 +204,9 @@ public class BotService extends AccessibilityService {
                 lastFrame = now;
                 int k = brain.step(f, now);
                 if (!running) break;
-                keys.set(k);
+                if (brain.tap > 0) keys.tap(k, brain.jumpKey, brain.tap);
+                else if (!brain.committed) keys.set(k);
+                record(now, k);
                 frames++;
                 if (now - lastUi > 500) {
                     final String t = brain.status + "\n" + Math.round(frames * 1000f / Math.max(1, now - lastUi)) + " к/с, "
@@ -210,7 +225,63 @@ public class BotService extends AccessibilityService {
             });
         } finally {
             keys.set(0);
+            saveLog();
         }
+    }
+
+    private final StringBuilder log = new StringBuilder();
+    private int lastCancels;
+
+    /** Одна строка на кадр: где сердце и кости и что нажал бот. Картинок и звука в записи нет. */
+    private void record(long now, int k) {
+        Scene s = brain.scene;
+        if (!s.hasBox || !s.hasSoul) return;
+        synchronized (log) {
+            if (log.length() > 6_000_000) return;
+            log.append(now).append(" b").append(s.bx).append(',').append(s.by).append(',').append(s.w).append(',').append(s.h)
+                    .append(" s").append(s.sx).append(',').append(s.sy).append(s.blue ? " B" : " R").append(s.grav)
+                    .append(" k").append(k).append(" t").append(brain.tap).append(brain.committed ? " c" : "")
+                    .append(" d").append(Math.round(brain.planner.danger)).append(" L").append(Math.round(brain.latency * 1000))
+                    .append(" J").append(brain.ph.jump).append(" W").append(brain.ph.walk);
+            for (Comp c : s.comps) comp(c, '|');
+            for (Comp c : s.blasters) comp(c, '*');
+            if (keys.cancels != lastCancels) {
+                lastCancels = keys.cancels;
+                log.append(" X ").append(keys.why);
+            }
+            log.append('\n');
+        }
+    }
+
+    private void comp(Comp c, char q) {
+        log.append(q).append(c.type).append(':').append(c.x0).append(',').append(c.x1).append(',').append(c.y0).append(',').append(c.y1)
+                .append('@').append(Math.round(c.vx)).append(',').append(Math.round(c.vy));
+    }
+
+    private void saveLog() {
+        byte[] d;
+        synchronized (log) {
+            if (log.length() < 2000 || Build.VERSION.SDK_INT < 29) return;
+            d = log.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            log.setLength(0);
+        }
+        String msg;
+        try {
+            String name = "sansbot-" + System.currentTimeMillis() / 1000 + ".txt";
+            ContentValues v = new ContentValues();
+            v.put("_display_name", name);
+            v.put("mime_type", "text/plain");
+            v.put("relative_path", "Download/");
+            Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            try (OutputStream o = getContentResolver().openOutputStream(u)) {
+                o.write(d);
+            }
+            msg = "Запись боя в Загрузках:\n" + name;
+        } catch (Exception e) {
+            msg = "Запись не сохранилась: " + e;
+        }
+        final String m = msg;
+        ui.postDelayed(() -> info.setText(m), 300);
     }
 
     private void calibrate() {

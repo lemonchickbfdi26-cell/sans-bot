@@ -18,15 +18,32 @@ final class Planner {
     private float lat;
     /** Насколько плох лучший найденный путь (>= 60 - скорее всего заденет). */
     float danger;
+    /** Если план - короткий прыжок с земли: сколько шагов держать кнопку, иначе 0. */
+    int hop;
 
     Planner(Physics p) { ph = p; }
 
     /** pending - какие кнопки реально действуют в игре на каждом шаге задержки; prevKeys - прямо перед этим. */
+    private static int layerAt(int step, int fine) {
+        return step <= fine ? step : fine + (step - fine + 1) / 2;
+    }
+
+    /** Высота прыжка (клетки), если держать кнопку столько шагов. */
+    float hopHeight(int steps) {
+        float v = ph.jump, y = v;
+        for (int i = 1; i < 60 && v > 0; i++) {
+            v = Physics.gravity(v, i < steps);
+            if (v > 0) y += v;
+        }
+        return y;
+    }
+
     int plan(Scene s0, float vUp, int held, float latSec, boolean dashOk, int[] pending, int prevKeys) {
         Scene s = s0.blue ? s0.canonical() : s0;
         w = s.w; h = s.h;
         lat = latSec;
         paint(s);
+        hop = 0;
         if (!s.blue) return red(s, held, pending);
         int[] pc = new int[pending.length];
         for (int i = 0; i < pc.length; i++) pc[i] = toCanon(pending[i], s0.grav) | (pending[i] & Z);
@@ -145,7 +162,7 @@ final class Planner {
         float c = 0;
         if (touch(0, k, x, y, 6)) {
             c += 0.6f;
-            if (touch(0, k, x, y, 4)) c += touch(0, k, x, y, 3) ? 100 : 7;
+            if (touch(0, k, x, y, 4)) c += !touch(0, k, x, y, 3) ? 5 : touch(0, k, x, y, 2) ? 100 : 28;
         }
         if (touch(3, k, x, y, 5)) c += touch(3, k, x, y, 3) ? 45 : 5;
         if (moving) {
@@ -226,6 +243,9 @@ final class Planner {
         float x, y, v, c;
         boolean ground, held, dashUsed;
         int first;
+        /** Сколько шагов подряд с самого начала держим прыжок. */
+        int up;
+        boolean upEnd;
     }
 
     /** Один шаг физики. k - номер шага (может быть отрицательным во время задержки). */
@@ -234,7 +254,7 @@ final class Planner {
         float vx = dash != 0 ? dash : dx * ph.walk;
         boolean start = jump && !s.held && s.ground;
         if (start) {
-            s.v = Physics.JUMP;
+            s.v = ph.jump;
             s.ground = false;
         } else if (dash != 0) s.v = 0;
         else s.v += (Physics.gravity(s.v, jump && s.held) - s.v) * (s.v > 0.5f && !jump ? 1 : f);
@@ -283,7 +303,8 @@ final class Planner {
             step(a, -(pending.length - i - 1) * f, dx, (p & U) != 0, (p & Z) != 0 ? dx * ph.dash : 0, f);
         }
 
-        final int mac = 2, layers = T / mac;
+        // первые шаги просчитываем точнее: от одного кадра зависит высота низкого прыжка
+        final int fine = 6, layers = fine + (T - fine) / 2;
         List<java.util.HashMap<Long, St>> maps = new ArrayList<>();
         for (int i = 0; i <= layers; i++) maps.add(new java.util.HashMap<>());
         maps.get(0).put(0L, a);
@@ -295,7 +316,7 @@ final class Planner {
                 cur = new ArrayList<>(cur.subList(0, 400));
             }
             if (m == layers) break;
-            int k = m * mac;
+            int mac = m < fine ? 1 : 2, k = m < fine ? m : fine + (m - fine) * 2;
             for (St p : cur)
                 for (int act : ACT) {
                     boolean dash = (act & Z) != 0;
@@ -306,8 +327,8 @@ final class Planner {
                     St q = new St();
                     q.x = p.x; q.y = p.y; q.v = p.v; q.c = p.c;
                     q.ground = p.ground; q.held = p.held; q.dashUsed = p.dashUsed || dash;
-                    int len = dash ? mac * 3 : mac;
-                    if (dash) q.c += 9;
+                    int len = dash ? 6 : mac;
+                    if (dash) q.c += 30;
                     if (dx != 0) q.c += 0.05f;
                     if (j) q.c += 0.06f;
                     for (int e = 0; e < len; e++) {
@@ -318,10 +339,13 @@ final class Planner {
                         if (k + e < T) q.c += cost(k + e, q.x, q.y, mv);
                     }
                     q.first = m == 0 ? act : p.first;
+                    q.up = p.up;
+                    q.upEnd = p.upEnd || !j;
+                    if (!q.upEnd) q.up += len;
                     if (m == 0 && (act & 7) != (held & 7)) q.c += 0.1f;
-                    long key = ((long) Math.round(q.x / 1.5f) << 40) | ((long) Math.round(q.y / 1.5f) << 24)
+                    long key = ((long) Math.round(q.x / 1.5f) << 40) | ((long) Math.round(q.y) << 24)
                             | ((long) (Math.round(q.v * 2) + 64) << 4) | (q.held ? 1 : 0) | (q.ground ? 2 : 0) | (q.dashUsed ? 4 : 0);
-                    java.util.HashMap<Long, St> to = maps.get(Math.min(layers, m + len / mac));
+                    java.util.HashMap<Long, St> to = maps.get(Math.min(layers, dash ? layerAt(k + 6, fine) : m + 1));
                     St o = to.get(key);
                     if (o == null || q.c < o.c) to.put(key, q);
                 }
@@ -336,6 +360,7 @@ final class Planner {
             }
         }
         danger = bc;
+        hop = best != null && a.ground && !a.held && (best.first & U) != 0 && best.up <= 5 ? best.up : 0;
         return best == null ? 0 : best.first;
     }
 

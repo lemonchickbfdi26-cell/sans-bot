@@ -23,6 +23,9 @@ final class KeyDriver {
     private volatile int want;
     private boolean busy;
     volatile int cancels;
+    /** Почему сорвались последние жесты - для записи боя. */
+    volatile String why = "";
+    private int tapKeys, tapBit, tapMs;
 
     KeyDriver(AccessibilityService s, Handler h) {
         svc = s;
@@ -35,9 +38,32 @@ final class KeyDriver {
         h.post(this::pump);
     }
 
+    /** Нажать кнопку bit ровно на ms миллисекунд, остальные из keys держать. */
+    void tap(int keys, int bit, int ms) {
+        want = keys & ~bit;
+        h.post(() -> {
+            tapKeys = keys;
+            tapBit = bit;
+            tapMs = ms;
+            pump();
+        });
+    }
+
     private void pump() {
         if (busy) return;
         int k = want;
+        long seg = SEG;
+        boolean tap = false;
+        if (tapMs > 0) {
+            boolean still = false;
+            for (int i = 0; i < N; i++) still |= (tapBit & (1 << i)) != 0 && cur[i] != null;
+            if (!still) {
+                tap = true;
+                k = tapKeys;
+                seg = tapMs;
+                tapMs = 0;
+            }
+        }
         GestureDescription.Builder b = new GestureDescription.Builder();
         GestureDescription.StrokeDescription[] next = new GestureDescription.StrokeDescription[N];
         int n = 0;
@@ -46,22 +72,25 @@ final class KeyDriver {
             for (int i = 0; i < N; i++) {
                 if (cur[i] == null) continue;
                 boolean hold = (k & (1 << i)) != 0;
-                GestureDescription.StrokeDescription s = cur[i].continueStroke(wiggle(i), 0, hold ? SEG : 2, hold);
+                GestureDescription.StrokeDescription s = cur[i].continueStroke(wiggle(i), 0, hold ? seg : 2, hold);
                 b.addStroke(s);
                 n++;
                 if (hold) next[i] = s;
             }
             for (int i = 0; i < N; i++) {
                 if (cur[i] != null || (k & (1 << i)) == 0) continue;
-                GestureDescription.StrokeDescription s = new GestureDescription.StrokeDescription(wiggle(i), 0, SEG, true);
+                boolean once = tap && (tapBit & (1 << i)) != 0;
+                GestureDescription.StrokeDescription s = new GestureDescription.StrokeDescription(wiggle(i), 0, seg, !once);
                 b.addStroke(s);
                 n++;
-                next[i] = s;
+                if (!once) next[i] = s;
+                else shifted[i] = false;
             }
             if (n == 0) return;
             busy = svc.dispatchGesture(b.build(), cb, h);
         } catch (RuntimeException e) {
             busy = false;
+            why = String.valueOf(e.getMessage());
         }
         if (!busy) {
             drop();
@@ -100,6 +129,7 @@ final class KeyDriver {
         @Override
         public void onCancelled(GestureDescription d) {
             busy = false;
+            why = "cancel keys=" + want;
             drop();
         }
     };

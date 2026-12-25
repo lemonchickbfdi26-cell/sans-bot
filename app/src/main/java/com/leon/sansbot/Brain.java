@@ -8,7 +8,7 @@ final class Brain {
     final Planner planner = new Planner(ph);
 
     /** Задержка от кадра до реакции игры, секунды. */
-    float latency = 0.085f;
+    float latency = 0.12f;
     boolean dashEnabled = true;
     String status = "жду бой";
     Scene scene = new Scene();
@@ -27,6 +27,9 @@ final class Brain {
         hn = 0;
         model = null;
         logN = 0;
+        tap = 0;
+        commitUntil = 0;
+        hopT = -1;
         tracker.reset();
         lastHazard = lastSoul = -9999;
         status = "жду бой";
@@ -70,12 +73,19 @@ final class Brain {
         learnWalk(s, now);
         learnLatency(s, now);
 
+        learnJump(s, now);
         long latMs = (long) (latency * 1000);
         float vUp = s.blue ? trackV(s, now, latMs) : 0;
         int steps = Math.max(1, Math.round(latency / Physics.DT * 2));
         int[] pending = new int[steps];
         for (int i = 0; i < steps; i++) pending[i] = keysAt(now - latMs + (long) ((i + 0.5f) * latMs / steps));
         int before = keysAt(now - latMs - 5);
+        tap = 0;
+        if (now < commitUntil) {
+            committed = true;
+            return held;
+        }
+        committed = false;
         boolean dashOk = dashEnabled && s.blue && now - lastDash > 950;
         int keys = planner.plan(s, vUp, held & 15, latency, dashOk, pending, before);
         if ((keys & Planner.Z) != 0) lastDash = now;
@@ -88,12 +98,54 @@ final class Brain {
         }
         held = keys;
         log(now, keys);
+        if (planner.hop > 0) {
+            // низкий прыжок: длину нажатия задаём сразу, до миллисекунды, и не дёргаем кнопку
+            tap = Math.round(planner.hop * Physics.DT * 1000);
+            jumpKey = Planner.fromCanon(Planner.U, s.grav);
+            commitUntil = now + tap;
+            held = keys & ~jumpKey;
+            log(commitUntil, held);
+            hopT = now;
+            hopSteps = planner.hop;
+            hopBase = s.ry(s.sx, s.sy);
+            hopTop = hopBase;
+        }
         status = (s.blue ? "синее " + "↓←↑→".charAt(s.grav) : "красное") + "  угроз: " + s.comps.size()
                 + (s.beams.isEmpty() ? "" : " +луч " + s.beams.size()) + (planner.danger > 60 ? "  !!!" : "");
         return keys;
     }
 
+    /** Больше нуля - нажать прыжок ровно на столько миллисекунд. */
+    int tap, jumpKey;
+    /** Идёт заданное нажатие, новых команд нет. */
+    boolean committed;
+    private long commitUntil, hopT = -1;
+    private int hopSteps;
+    private float hopBase, hopTop;
+
+    /** Сравнивает высоту настоящего прыжка с расчётной и поправляет силу прыжка. */
+    private void learnJump(Scene s, long now) {
+        if (hopT < 0) return;
+        if (!s.blue) {
+            hopT = -1;
+            return;
+        }
+        hopTop = Math.min(hopTop, s.ry(s.sx, s.sy));
+        if (now - hopT < latency * 1000 + hopSteps * 33 + 330) return;
+        float real = hopBase - hopTop, want = planner.hopHeight(hopSteps);
+        if (real > 2 && real < 45) {
+            float r = Math.max(0.7f, Math.min(1.4f, real / want));
+            // мелкая разница - это погрешность зрения, её не трогаем
+            if (Math.abs(r - 1) > 0.12f) ph.jump = Math.max(1.5f, Math.min(5f, ph.jump * (1 + 0.5f * (r - 1))));
+        }
+        hopT = -1;
+    }
+
     private int idle(long now) {
+        tap = 0;
+        committed = false;
+        commitUntil = 0;
+        hopT = -1;
         model = null;
         log(now, 0);
         return held = 0;

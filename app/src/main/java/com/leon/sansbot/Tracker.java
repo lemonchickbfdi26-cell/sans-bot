@@ -24,6 +24,7 @@ final class Tracker {
         if (Math.abs(s.w - lastW) > 1 || Math.abs(s.h - lastH) > 1) prev.clear();
         lastW = s.w;
         lastH = s.h;
+        splitMerged(s, now);
         match(prev, s.comps, now, s.w, s.h, true);
         // новым предметам даём скорость соседей
         for (Comp c : s.comps) {
@@ -51,6 +52,46 @@ final class Tracker {
             if (b.born - firstSeen < 120) continue;
             addBeam(s, b, now);
         }
+    }
+
+    /** Две кости проезжают друг сквозь друга и сливаются в одно пятно - ведём каждую по памяти. */
+    private void splitMerged(Scene s, long now) {
+        for (int i = s.comps.size() - 1; i >= 0; i--) {
+            Comp c = s.comps.get(i);
+            List<Comp> in = new ArrayList<>();
+            for (Comp o : prev) {
+                if (o.type != c.type || !o.known || o.hn < 3) continue;
+                float dt = (now - o.ht[o.hn - 1]) / 1000f;
+                float px = o.vx * dt, py = o.vy * dt;
+                if (o.x0 + px <= c.x1 + 1 && o.x1 + px >= c.x0 - 1 && o.y0 + py <= c.y1 + 1 && o.y1 + py >= c.y0 - 1) in.add(o);
+            }
+            if (in.size() < 2) continue;
+            boolean cross = false;
+            for (Comp o : in) cross |= Math.abs(o.vx - in.get(0).vx) + Math.abs(o.vy - in.get(0).vy) > 25;
+            if (!cross) continue;
+            s.comps.remove(i);
+            for (Comp o : in) s.comps.add(ghost(o, now));
+        }
+    }
+
+    private static Comp ghost(Comp o, long now) {
+        float dt = (now - o.ht[0]) / 1000f;
+        // положение считаем от начала истории, чтобы не копить ошибку округления
+        int dx = Math.round(o.hx[0] + o.vx * dt - (o.x0 + o.x1) / 2f);
+        int dy = Math.round(o.hy[0] + o.vy * dt - (o.y0 + o.y1) / 2f);
+        Comp g = new Comp();
+        g.type = o.type;
+        g.n = o.n;
+        g.xs = new int[o.n];
+        g.ys = new int[o.n];
+        for (int k = 0; k < o.n; k++) {
+            g.xs[k] = o.xs[k] + dx;
+            g.ys[k] = o.ys[k] + dy;
+        }
+        g.x0 = o.x0 + dx; g.x1 = o.x1 + dx;
+        g.y0 = o.y0 + dy; g.y1 = o.y1 + dy;
+        g.born = o.born;
+        return g;
     }
 
     private static void addBeam(Scene s, Comp b, long now) {

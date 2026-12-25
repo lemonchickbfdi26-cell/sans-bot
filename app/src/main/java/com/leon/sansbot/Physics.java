@@ -17,5 +17,6 @@ final class Physics {
         return v;
     }
 
-    static final float JUMP = 3f;
+    /** Начальная скорость прыжка, бот уточняет её по настоящим прыжкам. */
+    float jump = 3f;
 }
