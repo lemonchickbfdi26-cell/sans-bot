@@ -9,6 +9,8 @@ final class Comp {
     /** Скорость, клеток в секунду. */
     float vx, vy;
     boolean known;
+    /** Сколько кадров подряд предмет не виден сам по себе и ведётся по памяти. */
+    int ghost;
     long born;
     // история краёв для измерения скорости
     final float[] hx = new float[10], hy = new float[10];

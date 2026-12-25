@@ -26,6 +26,9 @@ final class KeyDriver {
     /** Почему сорвались последние жесты - для записи боя. */
     volatile String why = "";
     private int tapKeys, tapBit, tapMs;
+    /** На чём срывалось: 0 - новое нажатие, 1 - смена кнопок, 2 - просто удержание, 3 - прыжок. */
+    final int[] kinds = new int[4];
+    private int kind;
 
     KeyDriver(AccessibilityService s, Handler h) {
         svc = s;
@@ -87,6 +90,12 @@ final class KeyDriver {
                 else shifted[i] = false;
             }
             if (n == 0) return;
+            boolean had = false, change = false;
+            for (int i = 0; i < N; i++) {
+                had |= cur[i] != null;
+                change |= (cur[i] == null) != (next[i] == null);
+            }
+            kind = tap ? 3 : !had ? 0 : change ? 1 : 2;
             busy = svc.dispatchGesture(b.build(), cb, h);
         } catch (RuntimeException e) {
             busy = false;
@@ -116,7 +125,9 @@ final class KeyDriver {
             shifted[i] = false;
         }
         cancels++;
-        h.postDelayed(this::pump, 40);
+        kinds[kind]++;
+        // чем быстрее нажмём снова, тем меньше заметит игра
+        h.postDelayed(this::pump, 8);
     }
 
     private final AccessibilityService.GestureResultCallback cb = new AccessibilityService.GestureResultCallback() {
@@ -129,7 +140,7 @@ final class KeyDriver {
         @Override
         public void onCancelled(GestureDescription d) {
             busy = false;
-            why = "cancel keys=" + want;
+            why = "cancel kind=" + kind + " keys=" + want;
             drop();
         }
     };

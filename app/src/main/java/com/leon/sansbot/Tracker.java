@@ -42,6 +42,9 @@ final class Tracker {
                     c.vy = o.vy;
                 }
             }
+            // только что появилась у края - значит, едет внутрь
+            if (c.x0 <= 6 && c.x1 < s.w / 2) c.vx = Math.abs(c.vx);
+            else if (c.x1 >= s.w - 7 && c.x0 > s.w / 2) c.vx = -Math.abs(c.vx);
         }
         prev = s.comps;
 
@@ -61,22 +64,60 @@ final class Tracker {
 
     /** Две кости проезжают друг сквозь друга и сливаются в одно пятно - ведём каждую по памяти. */
     private void splitMerged(Scene s, long now) {
+        // каждую прежнюю кость можно вспомнить только один раз за кадр, иначе они размножаются
+        java.util.Set<Comp> done = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         for (int i = s.comps.size() - 1; i >= 0; i--) {
             Comp c = s.comps.get(i);
             List<Comp> in = new ArrayList<>();
             for (Comp o : prev) {
-                if (o.type != c.type || !o.known || o.hn < 3) continue;
+                if (o.type != c.type || !o.known || o.hn < 3 || o.ghost > 9 || done.contains(o)) continue;
                 float dt = (now - o.ht[o.hn - 1]) / 1000f;
                 float px = o.vx * dt, py = o.vy * dt;
                 if (o.x0 + px <= c.x1 + 1 && o.x1 + px >= c.x0 - 1 && o.y0 + py <= c.y1 + 1 && o.y1 + py >= c.y0 - 1) in.add(o);
+            }
+            if (in.size() == 1 && c.type == Comp.WHITE && in.get(0).w() <= 9 && c.w() > in.get(0).w() + 1 && c.w() <= 14
+                    && Math.abs(in.get(0).vx) > 15) {
+                // знакомая кость уезжает, а навстречу в то же место въезжает новая - отделяем новую
+                Comp g = ghost(in.get(0), now), r = rest(c, g);
+                if (r != null && r.n >= 5 && inside(g, s)) {
+                    done.add(in.get(0));
+                    s.comps.set(i, g);
+                    s.comps.add(r);
+                }
+                continue;
             }
             if (in.size() < 2) continue;
             boolean cross = false;
             for (Comp o : in) cross |= Math.abs(o.vx - in.get(0).vx) + Math.abs(o.vy - in.get(0).vy) > 25;
             if (!cross) continue;
             s.comps.remove(i);
-            for (Comp o : in) s.comps.add(ghost(o, now));
+            for (Comp o : in) {
+                done.add(o);
+                Comp g = ghost(o, now);
+                if (inside(g, s)) s.comps.add(g);
+            }
         }
+    }
+
+    private static Comp rest(Comp c, Comp g) {
+        Comp r = new Comp();
+        r.type = c.type;
+        r.born = c.born;
+        int[] xs = new int[c.n], ys = new int[c.n];
+        r.x0 = r.y0 = 9999;
+        r.x1 = r.y1 = -9999;
+        for (int k = 0; k < c.n; k++) {
+            int x = c.xs[k], y = c.ys[k];
+            if (x >= g.x0 && x <= g.x1) continue;
+            xs[r.n] = x;
+            ys[r.n++] = y;
+            r.x0 = Math.min(r.x0, x); r.x1 = Math.max(r.x1, x);
+            r.y0 = Math.min(r.y0, y); r.y1 = Math.max(r.y1, y);
+        }
+        if (r.n == 0) return null;
+        r.xs = java.util.Arrays.copyOf(xs, r.n);
+        r.ys = java.util.Arrays.copyOf(ys, r.n);
+        return r;
     }
 
     private static Comp ghost(Comp o, long now) {
@@ -96,7 +137,12 @@ final class Tracker {
         g.x0 = o.x0 + dx; g.x1 = o.x1 + dx;
         g.y0 = o.y0 + dy; g.y1 = o.y1 + dy;
         g.born = o.born;
+        g.ghost = o.ghost + 1;
         return g;
+    }
+
+    private static boolean inside(Comp c, Scene s) {
+        return c.x1 >= 0 && c.y1 >= 0 && c.x0 < s.w && c.y0 < s.h;
     }
 
     private static void addBeam(Scene s, Comp b, long now) {
@@ -106,10 +152,11 @@ final class Tracker {
         float dx, dy, half;
         if (inY && !inX) {
             dx = cx < 0 ? 1 : -1; dy = 0;
-            half = b.h() * (b.h() > 50 ? 0.47f : 0.40f);
+            // гигантский всегда оставляет щель у самого края
+            half = b.h() > 60 ? Math.min(b.h() * 0.47f, Math.max(cy, s.h - cy) - 9) : b.h() * 0.40f;
         } else if (inX && !inY) {
             dx = 0; dy = cy < 0 ? 1 : -1;
-            half = b.w() * (b.w() > 50 ? 0.47f : 0.40f);
+            half = b.w() > 60 ? Math.min(b.w() * 0.47f, Math.max(cx, s.w - cx) - 9) : b.w() * 0.40f;
         } else {
             // угловой: стреляет через середину рамки
             dx = s.w / 2f - cx; dy = s.h / 2f - cy;

@@ -52,6 +52,9 @@ public class Sim {
             char ch = grav == 1 ? HEART[6 - i].charAt(j) : grav == 2 ? HEART[6 - j].charAt(i) : grav == 3 ? HEART[i].charAt(j) : HEART[j].charAt(i);
             if (ch == '1') { float s = 16 / 7f; rect(bx + x - 8 + i * s, by + y - 8 + j * s, bx + x - 8 + (i + 1) * s, by + y - 8 + (j + 1) * s, c); }
         }
+        // обводка сердца и цифра урона поверх рамки, как в игре
+        for (int q = 0; q < 60; q++) { float an = q * 6.2832f / 60, ox = bx + x + 25 * (float) Math.cos(an), oy = by + y + 25 * (float) Math.sin(an); rect(ox, oy, ox + 1.4f, oy + 1.4f, 0xC0E0FF); }
+        if (t - hitT < 1.2f) { rect(bx + bw / 2, by + bh - 4, bx + bw / 2 + 18, by + bh + 30, 0xF070F0); }
         for (Ob o : obs) if (o.over && t >= o.from && t < o.to) clip(o);
         Frame f = new Frame();
         f.data = px.clone(); f.w = W; f.h = H; f.rowStride = W * 4; f.pixelStride = 4;
@@ -110,7 +113,7 @@ public class Sim {
     void box(float w, float h) { bw = w; bh = h; bx = 320 - w / 2; by = 390 - h; x = w / 2; y = h / 2; }
 
     static final String[] NAMES = {"красное: ряды костей с дырками", "красное: бластеры с боков", "синее: прыжки в дырки", "синее: голубая+белая кость",
-            "синее вбок: гравитация вправо", "синее вверх: гравитация вверх", "платформы над костями", "красное: голубые/оранжевые лучи", "красное: встречные стены + бластеры", "ТВОЯ АТАКА: встречные кости, дырка 22", "то же быстрее", "то же сверху (вверх ногами)", "ВСТУПЛЕНИЕ целиком (17 с)"};
+            "синее вбок: гравитация вправо", "синее вверх: гравитация вверх", "платформы над костями", "красное: голубые/оранжевые лучи", "красное: встречные стены + бластеры", "ТВОЯ АТАКА 191 пикс/с", "то же медленнее, 138", "то же вверх ногами, 191", "ВСТУПЛЕНИЕ целиком (17 с)"};
     static class Ev { float t; int grav; boolean blue; }
     List<Ev> evs = new ArrayList<>();
     void ev(float t, boolean b, int g) { Ev e = new Ev(); e.t = t; e.blue = b; e.grav = g; evs.add(e); }
@@ -143,8 +146,8 @@ public class Sim {
                 for (int i = 0; i < 5; i++) { float t = 1 + i * 1.4f; int c = r.nextBoolean() ? CY : OR; Ob b = add(-90, 30, 60, 60, 0, 0, c); b.harmless = true; b.from = t; b.to = t + 1.1f; Ob l = add(0, 10, 165, 120, 0, 0, c); l.from = t + 0.7f; l.to = t + 1.1f; } break;
             case 8: box(165, 140); case1(r, 1.8f);
                 for (int i = 0; i < 8; i++) { float st = 165 + (1 + i) * 80; add(st, 0, 8, 45, -60, 0, WH); add(-8 - (1 + i) * 80, 95, 8, 45, 60, 0, WH); } break;
-            case 9: case 10: case 11: box(242, 130); blue = true; { float sp = a == 10 ? 180 : 130; boolean inv = a == 11; if (inv) grav = 2;
-                for (int i = 0; i < 9; i++) for (int d = -1; d <= 1; d += 2) { float st = 121 - d * (121 + 20 + i * 100 + sp * .8f);
+            case 9: case 10: case 11: box(242, 130); blue = true; { float sp = a == 10 ? 138 : 191; boolean inv = a == 11; if (inv) grav = 2;
+                for (int i = 0; i < 12; i++) for (int d = -1; d <= 1; d += 2) { float st = 121 - d * (121 + 20 + i * 114 + sp * .8f);
                     float t0 = inv ? 0 : 112, t1 = inv ? 18 : 130, b0 = inv ? 40 : 0, b1 = inv ? 130 : 90;
                     add(st - 5, t0, 10, t1 - t0, d * sp, 0, WH); add(st - 5, b0, 10, b1 - b0, d * sp, 0, WH); } } break;
             case 12: box(174, 175); dur = 17.5f;
@@ -175,7 +178,7 @@ public class Sim {
     /** bot=0 - стоять, 1 - бот */
     static int[] run(int a, long seed, boolean bot, float delay, float walkK, float gK, float fps) {
         Sim s = new Sim(); s.setup(a, new Random(seed)); s.walk *= walkK; s.gscale = gK > 0 ? gK : 1; if (gK < 0) s.jump *= -gK;
-        Brain b = new Brain();
+        Brain b = keep != null ? keep : new Brain(); b.reset();
         TreeMap<Float, Integer> q = new TreeMap<>();
         int keys = 0; float nextF = 0; long ns = 0; int nf = 0; Random jit = new Random(seed);
         for (int i = 0; i < s.dur * 60; i++) {
@@ -197,6 +200,7 @@ public class Sim {
         return new int[]{s.hits, nf == 0 ? 0 : (int) (ns / nf / 1000), Math.round(b.ph.jump * 100)};
     }
     static String near(Brain b) { String o = ""; for (Comp c : b.scene.comps) o += " " + c.x0 + ".." + c.x1 + "/" + c.y0 + "-" + c.y1 + "@" + Math.round(c.vx); return o; }
+    static Brain keep;
     static int dbgA = -1; static long dbgS = -1;
 
     public static void main(String[] x) {

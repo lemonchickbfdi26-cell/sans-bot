@@ -29,7 +29,7 @@ final class Brain {
         logN = 0;
         tap = 0;
         commitUntil = 0;
-        hopT = -1;
+        fit.cancel();
         tracker.reset();
         lastHazard = lastSoul = -9999;
         status = "жду бой";
@@ -75,7 +75,7 @@ final class Brain {
         if (guess) {
             steadySince = 0;
             onsetT = -1;
-            hopT = -1;
+            fit.cancel();
         } else {
             learnWalk(s, now);
             learnLatency(s, now);
@@ -115,10 +115,7 @@ final class Brain {
             commitUntil = now + tap;
             held = keys & ~jumpKey;
             log(commitUntil, held);
-            hopT = now;
-            hopSteps = planner.hop;
-            hopBase = s.ry(s.sx, s.sy);
-            hopTop = hopBase;
+            fit.press(now, tap);
         }
         status = (s.blue ? "синее " + "↓←↑→".charAt(s.grav) : "красное") + "  угроз: " + s.comps.size()
                 + (s.beams.isEmpty() ? "" : " +луч " + s.beams.size()) + (planner.danger > 60 ? "  !!!" : "");
@@ -129,26 +126,25 @@ final class Brain {
     int tap, jumpKey;
     /** Идёт заданное нажатие, новых команд нет. */
     boolean committed;
-    private long commitUntil, hopT = -1;
-    private int hopSteps;
-    private float hopBase, hopTop;
+    private long commitUntil;
+    final JumpFit fit = new JumpFit(ph);
 
-    /** Сравнивает высоту настоящего прыжка с расчётной и поправляет силу прыжка. */
+    /** Нажатие сорвалось: этот прыжок для измерений не годится. */
+    volatile boolean broken;
+
     private void learnJump(Scene s, long now) {
-        if (hopT < 0) return;
+        if (broken) {
+            broken = false;
+            fit.cancel();
+        }
         if (!s.blue) {
-            hopT = -1;
+            fit.cancel();
             return;
         }
-        hopTop = Math.min(hopTop, s.ry(s.sx, s.sy));
-        if (now - hopT < latency * 1000 + hopSteps * 33 + 330) return;
-        float real = hopBase - hopTop, want = planner.hopHeight(hopSteps);
-        if (real > 2 && real < 45) {
-            float r = Math.max(0.7f, Math.min(1.4f, real / want));
-            // мелкая разница - это погрешность зрения, её не трогаем
-            if (Math.abs(r - 1) > 0.12f) ph.jump = Math.max(1.5f, Math.min(5f, ph.jump * (1 + 0.5f * (r - 1))));
-        }
-        hopT = -1;
+        for (Comp c : s.comps) if (c.type == Comp.PLATFORM) fit.cancel();
+        float floor = (s.grav == Scene.DOWN || s.grav == Scene.UP ? s.h : s.w) - Physics.R - 0.5f;
+        float lag = fit.see(now, floor - s.ry(s.sx, s.sy));
+        if (lag > 0 && autoLatency) latency += (lag - latency) * 0.3f;
     }
 
     private float prevSx, prevSy;
@@ -189,7 +185,7 @@ final class Brain {
         tap = 0;
         committed = false;
         commitUntil = 0;
-        hopT = -1;
+        fit.cancel();
         model = null;
         log(now, 0);
         return held = 0;

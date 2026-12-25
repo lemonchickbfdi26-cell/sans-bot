@@ -7,15 +7,23 @@ final class Physics {
     float walk = 2f, dash = 5f;
     static final int DASH_STEPS = 5;
 
-    /** Новая вертикальная скорость (вверх - плюс) в синем режиме. */
-    static float gravity(float v, boolean hold) {
-        if (!hold && v > 0.5f) v = 0.5f;
-        if (v > 2f) return v - 0.1f;
-        if (v > 0.5f) return v - 0.25f;
-        if (v > -0.25f) return v - 0.1f;
-        if (v > -4f) return v - 0.3f;
-        return v;
+    /** Ускорение за шаг, как в Undertale. */
+    static float accel(float v) {
+        if (v > 2f) return -0.1f;
+        if (v > 0.5f) return -0.25f;
+        if (v > -0.25f) return -0.1f;
+        if (v > -4f) return -0.3f;
+        return 0;
     }
+
+    /** Новая вертикальная скорость (вверх - плюс) в синем режиме. */
+    float gravity(float v, boolean hold) {
+        if (!hold && v > cut) v = cut;
+        return v + accel(v) * grav;
+    }
+
+    /** Во сколько раз гравитация сильнее, чем в Undertale, и скорость сразу после отпускания прыжка. */
+    float grav = 1f, cut = 0.5f;
 
     /** Начальная скорость прыжка, бот уточняет её по настоящим прыжкам. */
     float jump = 3f;

@@ -34,7 +34,7 @@ final class Planner {
     float hopHeight(int steps) {
         float v = ph.jump, y = v;
         for (int i = 1; i < 60 && v > 0; i++) {
-            v = Physics.gravity(v, i < steps);
+            v = ph.gravity(v, i < steps);
             if (v > 0) y += v;
         }
         return y;
@@ -308,7 +308,10 @@ final class Planner {
             s.v = ph.jump;
             s.ground = false;
         } else if (dash != 0) s.v = 0;
-        else s.v += (Physics.gravity(s.v, jump && s.held) - s.v) * (s.v > 0.5f && !jump ? 1 : f);
+        else {
+            if (!jump && s.v > ph.cut) s.v = ph.cut;
+            s.v += Physics.accel(s.v) * ph.grav * f;
+        }
         s.held = jump;
         float oy = s.y;
         float y = s.y - s.v * f;
@@ -353,6 +356,9 @@ final class Planner {
             int p = pending[i], dx = dir(p, L, R);
             step(a, -(pending.length - i - 1) * f, dx, (p & U) != 0, (p & Z) != 0 ? dx * ph.dash : 0, f);
         }
+
+        // отпускание могло уйти только что - продолжать этот прыжок уже нельзя
+        a.held = (held & U) != 0;
 
         // первые шаги просчитываем точнее: от одного кадра зависит высота низкого прыжка
         final int fine = 6, layers = fine + (T - fine) / 2;

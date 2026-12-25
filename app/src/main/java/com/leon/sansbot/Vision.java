@@ -44,12 +44,17 @@ final class Vision {
             int py = (int) ((y + 0.5f) * cs);
             for (int x = 0; x < gw; x++) g[y * gw + x] = x < gx0 || x > gx1 ? NONE : (byte) classify(f.get((int) ((x + 0.5f) * cs), py));
         }
-        int[] box = findBox();
-        if (box == null && lastBox != null && lastBoxAge < 8) {
+        // рамка та же, что и была? Линию могут закрывать цифры урона, обводка сердца, лучи - это не страшно
+        // lastBox остаётся такой, какой её нашли целиком: сдвиг от тряски не копится
+        int[] box = lastBox == null ? null : same(lastBox);
+        boolean kept = box != null;
+        if (box == null) box = findBox(0);
+        if (box == null) box = findBox(14);
+        if (box == null && lastBox != null && lastBoxAge < 12) {
             box = lastBox;
             lastBoxAge++;
         } else if (box != null) {
-            lastBox = box;
+            if (!kept) lastBox = box;
             lastBoxAge = 0;
         }
         if (box == null) return s;
@@ -130,16 +135,44 @@ final class Vision {
 
     private static final int[] DX = {1, -1, 0, 0, 1, 1, -1, -1}, DY = {0, 0, 1, -1, 1, -1, 1, -1};
 
+    /** Ищет прежнюю рамку, чуть сдвинутую тряской экрана. Каждая сторона должна быть видна хотя бы наполовину. */
+    private int[] same(int[] b) {
+        int[] best = null;
+        float top = 0;
+        for (int dy = -3; dy <= 3; dy++)
+            for (int dx = -3; dx <= 3; dx++) {
+                int x0 = b[0] + dx - 2, x1 = b[2] + dx + 2, y0 = b[1] + dy - 2, y1 = b[3] + dy + 2;
+                if (x0 < 0 || y0 < 0 || x1 >= gw || y1 >= gh) continue;
+                float t = line(x0, x1, y0, true), d = line(x0, x1, y1, true), l = line(y0, y1, x0, false), r = line(y0, y1, x1, false);
+                float m = Math.min(Math.min(t, d), Math.min(l, r));
+                // снаружи сразу за рамкой белого быть не должно, иначе это край белой заливки
+                float sum = t + d + l + r - (dx == 0 && dy == 0 ? 0 : 0.35f + 0.02f * (Math.abs(dx) + Math.abs(dy)));
+                if (m < 0.5f || sum <= top) continue;
+                top = sum;
+                best = new int[]{b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy};
+            }
+        return top > 2.9f ? best : null;
+    }
+
+    private float line(int a, int b, int c, boolean hor) {
+        int n = 0;
+        for (int i = a; i <= b; i++) if (g[hor ? c * gw + i : i * gw + c] == WHITE) n++;
+        return n / (float) (b - a + 1);
+    }
+
     /** Рамка: две длинные белые линии друг под другом, соединённые по бокам. Возвращает внутренность. */
-    private int[] findBox() {
+    private int[] findBox(int hole) {
         List<int[]> runs = new ArrayList<>();
         for (int y = 20; y < gh; y++) {
-            int st = -1;
-            for (int x = 0; x <= gw; x++) {
-                boolean wh = x < gw && g[y * gw + x] == WHITE;
-                if (wh && st < 0) st = x;
-                if (!wh && st >= 0) {
-                    if (x - st >= 20) runs.add(new int[]{st, x - 1, y});
+            int st = -1, last = -1, n = 0;
+            for (int x = 0; x <= gw + hole; x++) {
+                if (x < gw && g[y * gw + x] == WHITE) {
+                    if (st < 0) { st = x; n = 0; }
+                    last = x;
+                    n++;
+                } else if (st >= 0 && x - last > hole) {
+                    int len = last - st + 1;
+                    if (len >= 20 && n >= len * 0.8f) runs.add(new int[]{st, last, y});
                     st = -1;
                 }
             }
