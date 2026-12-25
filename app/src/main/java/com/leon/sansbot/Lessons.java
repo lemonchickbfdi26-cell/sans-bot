@@ -10,7 +10,7 @@ import java.util.TreeMap;
  */
 final class Lessons {
     /** Что пробуем менять: {раньше/позже нажимать (мс), сдвиг места ожидания (клетки)}. */
-    private static final float[][] TRY = {{12, 0}, {-12, 0}, {22, 0}, {-22, 0}};
+    private static final float[][] TRY = {{8, 0}, {-8, 0}};
 
     private static final class One {
         float bestLag, bestX, lag, x;
@@ -27,7 +27,10 @@ final class Lessons {
     /** Всего ударов с запуска. */
     int total;
 
-    float lag() { return cur == null ? 0 : cur.lag / 1000f; }
+    /** Атаку знаем наизусть: там время уже выверено, подкрутки его только сбивают. */
+    boolean exact;
+
+    float lag() { return cur == null || exact ? 0 : cur.lag / 1000f; }
     float x() { return cur == null ? 0 : cur.x; }
 
     void see(Scene s, long now) {
@@ -63,7 +66,7 @@ final class Lessons {
                 cur.bestX = cur.x;
             } else if (same) cur.bestRate = cur.bestRate * 0.5f + rate * 0.5f;
             // один удар бывает случайно, настройки трогаем, только если бьют всерьёз
-            if (hits > 1) {
+            if (hits > 1 && !exact) {
                 float[] t = TRY[cur.next++ % TRY.length];
                 cur.lag = Math.max(-25, Math.min(25, cur.bestLag + t[0]));
                 cur.x = Math.max(-21, Math.min(21, cur.bestX + t[1]));

@@ -23,6 +23,9 @@ final class KeyDriver {
     private volatile int want;
     private boolean busy;
     volatile int cancels;
+    /** Что на самом деле нажато и сколько мс Android выполнял последний жест - для записи боя. */
+    volatile int down, took;
+    private long sent;
     /** Почему сорвались последние жесты - для записи боя. */
     volatile String why = "";
     private int tapKeys, tapBit, tapMs;
@@ -114,6 +117,8 @@ final class KeyDriver {
             return;
         }
         System.arraycopy(next, 0, cur, 0, N);
+        sent = android.os.SystemClock.uptimeMillis();
+        down = k;
     }
 
     /** Палец чуть дрожит на 2 пикселя: совсем неподвижный кусочек жеста Android выбрасывает. */
@@ -142,6 +147,7 @@ final class KeyDriver {
         @Override
         public void onCompleted(GestureDescription d) {
             busy = false;
+            took = (int) (android.os.SystemClock.uptimeMillis() - sent);
             pump();
         }
 

@@ -27,7 +27,6 @@ final class Planner {
     /** Куда сдвинуть место ожидания - этому бот учится. */
     float homeX;
     /** Для какой гравитации кнопка прыжка оказалась обратной. */
-    static final boolean[] flip = new boolean[4];
     /** Сколько вариантов держать в уме; на слабом телефоне меньше. */
     int width = 400;
 
@@ -127,11 +126,6 @@ final class Planner {
     }
 
     static int fromCanon(int k, int g) {
-        if (flip[g]) {
-            int up = turn(U, g), dn = turn(D, g), r = turn(k, g);
-            int o = r & ~(up | dn);
-            return o | ((r & up) != 0 ? dn : 0) | ((r & dn) != 0 ? up : 0);
-        }
         return turn(k, g);
     }
 
@@ -420,6 +414,10 @@ final class Planner {
 
     // ---------------------------------------------------------------- красное сердце
 
+    /** Цена смены кнопок. При большой (было 0.4) дешевле проехать лишнее, чем повернуть, и бот мотается туда-сюда. */
+    static float TURN = 0.12f;
+    private static final float TURN_CALM = 0.06f;
+
     private int red(Scene s, int held, int[] pending) {
         float sp = ph.walk;
         float x = s.sx, y = s.sy, f = lat / Physics.DT / Math.max(1, pending.length);
@@ -432,6 +430,7 @@ final class Planner {
         float ox = x - ix * sp, oy = y - iy * sp;
         float wait = !calm && s.comps.isEmpty() && w < 110 && h > 60 ? 15 : 0;
         float[] next = new float[nx * ny], cur = new float[nx * ny];
+        float turn = s.comps.isEmpty() && s.beams.isEmpty() ? TURN_CALM : TURN;
         for (int j = 0; j < ny; j++)
             for (int i = 0; i < nx; i++) {
                 // пусто - ждём чуть выше и левее середины: через саму середину первым делом бьёт крест
@@ -460,7 +459,7 @@ final class Planner {
                             float c = next[b * nx + a] + (mv ? move + 0.04f : still);
                             if (k == 0) {
                                 int keys = (dx < 0 ? L : dx > 0 ? R : 0) | (dy < 0 ? U : dy > 0 ? D : 0);
-                                if (keys != (held & 15)) c += held == 0 ? 0.05f : 0.4f; // иначе бот вечно откладывает первый шаг
+                                if (keys != (held & 15)) c += turn;
                                 if (c < bestC) {
                                     bestC = c;
                                     best = keys;

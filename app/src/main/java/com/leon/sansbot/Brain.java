@@ -99,6 +99,7 @@ final class Brain {
         lessons.see(s, now);
         watchHp(s);
         planner.homeX = lessons.x();
+        lessons.exact = memory.scripted();
         if (s.blue) planner.calm = true;
         if (s.platforms) memory.drop();
         else if (!guess) {
@@ -120,9 +121,18 @@ final class Brain {
         planner.off = maps.off();
         planner.world = maps.which() == 0 ? Maps.LOW : Maps.HIGH;
         // широкая рамка без движения = меню, выбирает человек
-        if (s.w > 255 && now - lastHazard > 900) {
+        if (s.w > 230 && !s.blue || s.w > 255 && now - lastHazard > 900) {
+            menu = true;
             status = "меню: выбирай сам";
             return idle(now);
+        }
+
+        if (menu) {
+            // в меню жал человек, и кнопка в игре могла залипнуть: зажатая ↓ гасит ↑, и прыжка нет.
+            // Коротко жмём все четыре стрелки сразу - сердце стоит, а залипшее отпускается.
+            menu = false;
+            hn = 0;
+            return poke(now, 15);
         }
 
         if (s.blue != lastBlue || s.grav != lastGrav) hn = 0;
@@ -162,6 +172,8 @@ final class Brain {
             return held;
         }
         committed = false;
+        // честно нажали, а сердце не взлетело: противоположная стрелка залипла в игре
+        if (s.blue && fit.dud >= 1) return poke(now, Planner.fromCanon(Planner.D, s.grav));
         // рывок нужен только на платформах; среди костей он уносит из безопасного центра
         boolean plat = false;
         for (Comp c : s.comps) plat |= c.type == Comp.PLATFORM;
@@ -278,12 +290,26 @@ final class Brain {
         for (Comp c : s.comps) if (c.type == Comp.PLATFORM) fit.cancel();
         float floor = (s.grav == Scene.DOWN || s.grav == Scene.UP ? s.h : s.w) - Physics.R - 0.5f;
         float lag = fit.see(now, floor - s.ry(s.sx, s.sy));
-        if (fit.dud >= 2) {
-            // два честных нажатия и ни одного прыжка: при такой гравитации кнопка другая
-            Planner.flip[s.grav] = !Planner.flip[s.grav];
-            fit.dud = 0;
-        }
+    }
 
+    /** Мы только что были в меню. */
+    private boolean menu;
+
+    /** Коротко нажать и отпустить кнопки, чтобы игра их точно отпустила. */
+    private int poke(long now, int k) {
+        tap = 40;
+        jumpKey = k;
+        committed = false;
+        commitUntil = now + tap;
+        held = 0;
+        log(now, k);
+        log(commitUntil, 0);
+        fit.cancel();
+        fit.dud = 0;
+        onsetT = -1;
+        steadySince = 0;
+        status = "отпускаю кнопки";
+        return k;
     }
 
     /** Полоски здоровья укоротились и так и остались - значит, ударили. */

@@ -64,7 +64,7 @@ public class BotService extends AccessibilityService {
         prefs = getSharedPreferences("sansbot", MODE_PRIVATE);
         // физику игры больше не подгоняем: она измерена по записям, а старое «обучение» её только портило
         brain.latency = Math.max(0.105f, Math.min(0.135f, prefs.getFloat("lat5", brain.latency)));
-        brain.lessons.load(prefs.getString("lessons2", ""));
+        brain.lessons.load(prefs.getString("lessons3", ""));
         loadMemory();
         brain.dashEnabled = prefs.getBoolean("dash", true);
         keyThread = new HandlerThread("keys");
@@ -231,7 +231,7 @@ public class BotService extends AccessibilityService {
                 if (now - lastUi > 500) {
                     // уроки сохраняем на ходу: приложение могут закрыть в любой момент
                     String les = brain.lessons.save();
-                    if (!les.equals(savedLessons)) prefs.edit().putString("lessons2", savedLessons = les).apply();
+                    if (!les.equals(savedLessons)) prefs.edit().putString("lessons3", savedLessons = les).apply();
                     final String t = brain.status + "\n" + Math.round(frames * 1000f / Math.max(1, now - lastUi)) + " к/с, "
                             + Math.round(brain.latency * 1000) + " мс\n" + facts();
                     if (brain.memory.version != savedMemory) saveMemory();
@@ -333,6 +333,7 @@ public class BotService extends AccessibilityService {
                     .append(" P").append(brain.maps.known() ? 1 + brain.maps.which() : 0).append(',').append(Math.round(brain.maps.off())).append(',').append(brain.dashes);
             for (Comp c : s.comps) comp(c, '|');
             for (Comp c : s.blasters) comp(c, '*');
+            log.append(" D").append(keys.down).append(',').append(keys.took);
             if (keys.cancels != lastCancels) {
                 lastCancels = keys.cancels;
                 log.append(" X ").append(keys.why);

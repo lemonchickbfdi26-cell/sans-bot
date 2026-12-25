@@ -13,7 +13,8 @@ final class Vision {
     private int stamp;
     private int[] lastBox;
     private int lastBoxAge;
-    private int heart, grav = -1, turned = -1;
+    private int grav = -1, turned = -1;
+    private long restSince = -1;
 
     static int classify(int c) {
         int r = c >> 16 & 255, gr = c >> 8 & 255, b = c & 255;
@@ -64,7 +65,7 @@ final class Vision {
         s.bx = box[0]; s.by = box[1];
         s.w = box[2] - box[0] + 1; s.h = box[3] - box[1] + 1;
 
-        findSoul(s);
+        findSoul(s, now);
         if (s.hasSoul) eraseRing(f, s, cs);
         readHp(f, s, cs);
         stamp++;
@@ -274,7 +275,7 @@ final class Vision {
         return best;
     }
 
-    private void findSoul(Scene s) {
+    private void findSoul(Scene s, long now) {
         stamp++;
         Comp best = null;
         int m = 1;
@@ -303,13 +304,24 @@ final class Vision {
                 if (dx > 1.4f) rig++;
             }
             int v = top - bot, h = lef - rig;
-            int now = Math.abs(v) >= Math.abs(h) ? (v >= 0 ? Scene.DOWN : Scene.UP) : h > 0 ? Scene.RIGHT : Scene.LEFT;
+            int look = Math.abs(v) >= Math.abs(h) ? (v >= 0 ? Scene.DOWN : Scene.UP) : h > 0 ? Scene.RIGHT : Scene.LEFT;
             // сердце, наполовину закрытое костью, выглядит перевёрнутым - верим только целому
-            heart = Math.max(heart, best.n);
+            // целое сердце - всегда 8x8, 38-50 клеток. Раньше эталоном был «самый большой, что видели»:
+            // одно слипшееся пятно - и до конца боя бот не замечал ни одного переворота
+            boolean whole = best.n >= 38 && best.n <= 54 && best.w() >= 7 && best.w() <= 9 && best.h() >= 7 && best.h() <= 9 && Math.abs(Math.abs(v) - Math.abs(h)) >= 5;
             // переворот засчитываем, когда его видно два кадра подряд: кость может закрыть полсердца
-            if (now == grav) turned = -1;
-            else if (grav < 0 || best.n >= heart * 0.86f && now == turned) { grav = now; turned = -1; }
-            else if (best.n >= heart * 0.86f) turned = now;
+            if (look == grav) turned = -1;
+            else if (grav < 0 && !whole && s.sx > 6 && s.sx < s.w - 7) grav = s.sy < 5 ? Scene.UP : s.sy > s.h - 6 ? Scene.DOWN : look;
+            else if (grav < 0 || whole && look == turned) { grav = look; turned = -1; }
+            else if (whole) turned = look;
+            // проверка на здравый смысл: лежать на потолке можно, только если туда и тянет
+            boolean odd = grav == Scene.DOWN && s.sy < 4.6f || grav == Scene.UP && s.sy > s.h - 5.6f;
+            if (!odd) restSince = -1;
+            else if (restSince < 0) restSince = now;
+            else if (now - restSince > 330) {
+                grav = grav == Scene.DOWN ? Scene.UP : Scene.DOWN;
+                restSince = turned = -1;
+            }
             s.grav = grav;
         }
     }
