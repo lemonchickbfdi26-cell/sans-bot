@@ -6,6 +6,8 @@ final class Brain {
     final Tracker tracker = new Tracker();
     final Physics ph = new Physics();
     final Planner planner = new Planner(ph);
+    final Lessons lessons = new Lessons();
+    private int hp = -1, hpLow, hpLast;
 
     /** Задержка от кадра до реакции игры, секунды. */
     float latency = 0.12f;
@@ -28,8 +30,10 @@ final class Brain {
         model = null;
         logN = 0;
         tap = 0;
-        commitUntil = 0;
+        commitUntil = jumpAgain = 0;
         fit.cancel();
+        lessons.finish();
+        hp = -1;
         tracker.reset();
         lastHazard = lastSoul = -9999;
         status = "жду бой";
@@ -43,6 +47,8 @@ final class Brain {
         if (!s.hasBox || !s.hasSoul) {
             if (now - lastSoul > 400) {
                 tracker.reset();
+                lessons.finish();
+                hp = -1;
                 hn = 0;
                 status = "жду атаку";
             }
@@ -50,6 +56,9 @@ final class Brain {
             return idle(now);
         }
         if (!guess) lastSoul = now;
+        lessons.see(s, now);
+        watchHp(s);
+        planner.homeX = lessons.x();
         tracker.update(s, now);
         for (Comp c : s.comps)
             if (c.type != Comp.PLATFORM && c.known && c.hn >= 5 && Math.abs(c.vx) + Math.abs(c.vy) > 12) lastHazard = now;
@@ -84,6 +93,7 @@ final class Brain {
         prevSx = s.sx;
         prevSy = s.sy;
         prevT = now;
+        float latency = this.latency + lessons.lag();
         long latMs = (long) (latency * 1000);
         float vUp = s.blue ? trackV(s, now, latMs) : 0;
         int steps = Math.max(1, Math.round(latency / Physics.DT * 2));
@@ -96,8 +106,15 @@ final class Brain {
             return held;
         }
         committed = false;
-        boolean dashOk = dashEnabled && s.blue && now - lastDash > 950;
+        // рывок нужен только на платформах; среди костей он уносит из безопасного центра
+        boolean plat = false;
+        for (Comp c : s.comps) plat |= c.type == Comp.PLATFORM;
+        boolean dashOk = dashEnabled && plat && s.blue && now - lastDash > 950;
+        planner.noJump = now < jumpAgain ? (int) Math.ceil((jumpAgain - now) / 33.4) : 0;
         int keys = planner.plan(s, vUp, held & 15, latency, dashOk, pending, before);
+        // пока держим длинный прыжок, стороны не меняем: смена кнопок оборвала бы прыжок
+        int up = s.blue ? Planner.fromCanon(Planner.U, s.grav) : 0;
+        if ((held & up) != 0 && (keys & up) != 0) keys = held & 15;
         if ((keys & Planner.Z) != 0) lastDash = now;
         if ((keys & 15) != (held & 15)) steadySince = 0;
         if (prevQuiet && (keys & prevMask) != 0 && (keys & Planner.Z) == 0) {
@@ -116,6 +133,7 @@ final class Brain {
             held = keys & ~jumpKey;
             log(commitUntil, held);
             fit.press(now, tap);
+            jumpAgain = now + 330;
         }
         status = (s.blue ? "синее " + "↓←↑→".charAt(s.grav) : "красное") + "  угроз: " + s.comps.size()
                 + (s.beams.isEmpty() ? "" : " +луч " + s.beams.size()) + (planner.danger > 60 ? "  !!!" : "");
@@ -126,7 +144,7 @@ final class Brain {
     int tap, jumpKey;
     /** Идёт заданное нажатие, новых команд нет. */
     boolean committed;
-    private long commitUntil;
+    private long commitUntil, jumpAgain;
     final JumpFit fit = new JumpFit(ph);
 
     /** Нажатие сорвалось: этот прыжок для измерений не годится. */
@@ -144,7 +162,29 @@ final class Brain {
         for (Comp c : s.comps) if (c.type == Comp.PLATFORM) fit.cancel();
         float floor = (s.grav == Scene.DOWN || s.grav == Scene.UP ? s.h : s.w) - Physics.R - 0.5f;
         float lag = fit.see(now, floor - s.ry(s.sx, s.sy));
+        if (fit.dud >= 2) {
+            // два честных нажатия и ни одного прыжка: при такой гравитации кнопка другая
+            Planner.flip[s.grav] = !Planner.flip[s.grav];
+            fit.dud = 0;
+        }
         if (lag > 0 && autoLatency) latency += (lag - latency) * 0.3f;
+    }
+
+    /** Полоски здоровья укоротились и так и остались - значит, ударили. */
+    private void watchHp(Scene s) {
+        if (s.hp < 0) return;
+        if (hp < 0 || s.hp > hp) {
+            hp = s.hp;
+            hpLow = 0;
+        } else if (s.hp <= hp - 3) {
+            hpLow = Math.abs(s.hp - hpLast) <= 1 ? hpLow + 1 : 1;
+            if (hpLow >= 3) {
+                lessons.hit();
+                hp = s.hp;
+                hpLow = 0;
+            }
+        } else hpLow = 0;
+        hpLast = s.hp;
     }
 
     private float prevSx, prevSy;

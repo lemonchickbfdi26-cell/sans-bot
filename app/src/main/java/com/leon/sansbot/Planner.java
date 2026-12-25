@@ -20,6 +20,12 @@ final class Planner {
     float danger;
     /** Если план - короткий прыжок с земли: сколько шагов держать кнопку, иначе 0. */
     int hop;
+    /** Столько первых шагов прыжок начинать нельзя: предыдущий ещё не виден на экране. */
+    int noJump;
+    /** Куда сдвинуть место ожидания - этому бот учится. */
+    float homeX;
+    /** Для какой гравитации кнопка прыжка оказалась обратной. */
+    static final boolean[] flip = new boolean[4];
     /** Сколько вариантов держать в уме; на слабом телефоне меньше. */
     int width = 400;
 
@@ -70,6 +76,15 @@ final class Planner {
     }
 
     static int fromCanon(int k, int g) {
+        if (flip[g]) {
+            int up = turn(U, g), dn = turn(D, g), r = turn(k, g);
+            int o = r & ~(up | dn);
+            return o | ((r & up) != 0 ? dn : 0) | ((r & dn) != 0 ? up : 0);
+        }
+        return turn(k, g);
+    }
+
+    private static int turn(int k, int g) {
         int o = k & Z;
         boolean l = (k & L) != 0, r = (k & R) != 0, u = (k & U) != 0, d = (k & D) != 0;
         switch (g) {
@@ -266,7 +281,7 @@ final class Planner {
                             float c = next[b * nx + a] + (mv ? move + 0.04f : still);
                             if (k == 0) {
                                 int keys = (dx < 0 ? L : dx > 0 ? R : 0) | (dy < 0 ? U : dy > 0 ? D : 0);
-                                if (keys != (held & 15)) c += 0.15f;
+                                if (keys != (held & 15)) c += 0.4f;
                                 if (c < bestC) {
                                     bestC = c;
                                     best = keys;
@@ -379,6 +394,7 @@ final class Planner {
                     boolean dash = (act & Z) != 0;
                     if (dash && (!dashOk || p.dashUsed)) continue;
                     boolean j = (act & U) != 0;
+                    if (j && !p.held && k < noJump) continue;
                     if (j && !p.held && !p.ground) continue; // в воздухе прыгать нельзя
                     int dx = dir(act, L, R);
                     St q = new St();
@@ -399,7 +415,7 @@ final class Planner {
                     q.up = p.up;
                     q.upEnd = p.upEnd || !j;
                     if (!q.upEnd) q.up += len;
-                    if (m == 0 && (act & 7) != (held & 7)) q.c += 0.1f;
+                    if (m == 0 && (act & 7) != (held & 7)) q.c += (act & 3) != 0 && (held & 3) != 0 ? 0.9f : 0.35f;
                     long key = ((long) Math.round(q.x / 1.5f) << 40) | ((long) Math.round(q.y) << 24)
                             | ((long) (Math.round(q.v * 2) + 64) << 4) | (q.held ? 1 : 0) | (q.ground ? 2 : 0) | (q.dashUsed ? 4 : 0);
                     java.util.HashMap<Long, St> to = maps.get(Math.min(layers, dash ? layerAt(k + 6, fine) : m + 1));
@@ -410,7 +426,7 @@ final class Planner {
         St best = null;
         float bc = 1e9f;
         for (St q : cur) {
-            float c = q.c + 0.03f * Math.abs(q.x - w / 2f) + (q.ground ? 0 : 0.3f);
+            float c = q.c + 0.07f * Math.abs(q.x - w / 2f - homeX) + (q.ground ? 0 : 0.3f);
             if (c < bc) {
                 bc = c;
                 best = q;

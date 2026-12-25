@@ -17,6 +17,8 @@ final class JumpFit {
     private long start;
     private boolean rising;
     int count;
+    /** Сколько раз подряд нажали, а сердце не взлетело. */
+    int dud;
     /** Последний прыжок для панельки: держали мс, высота в пикселях, сколько летели мс. */
     int lastHold, lastTop, lastAir;
     float error;
@@ -36,6 +38,7 @@ final class JumpFit {
     float see(long now, float up) {
         if (cur == null) return -1;
         float t = (now - start) / 1000f;
+        if (!rising && t > 0.45f) dud++;
         if (t > 1.9f || cur.n >= 60 || (!rising && t > 0.45f)) {
             cur = null;
             return -1;
@@ -46,7 +49,10 @@ final class JumpFit {
         }
         cur.t[cur.n] = t;
         cur.y[cur.n++] = Math.max(0, up);
-        if (up > 3) rising = true;
+        if (up > 2.5f) {
+            rising = true;
+            dud = 0;
+        }
         if (!rising || up > 1.2f) return -1;
         Jump j = cur;
         cur = null;

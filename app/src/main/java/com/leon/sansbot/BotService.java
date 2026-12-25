@@ -61,9 +61,10 @@ public class BotService extends AccessibilityService {
         prefs = getSharedPreferences("sansbot", MODE_PRIVATE);
         brain.latency = prefs.getFloat("lat2", brain.latency);
         brain.ph.walk = prefs.getFloat("walk", brain.ph.walk);
-        brain.ph.jump = prefs.getFloat("jump3", brain.ph.jump);
-        brain.ph.grav = prefs.getFloat("grav3", brain.ph.grav);
-        brain.ph.cut = prefs.getFloat("cut3", brain.ph.cut);
+        brain.ph.jump = prefs.getFloat("jump4", brain.ph.jump);
+        brain.lessons.load(prefs.getString("lessons", ""));
+        brain.ph.grav = prefs.getFloat("grav4", brain.ph.grav);
+        brain.ph.cut = prefs.getFloat("cut4", brain.ph.cut);
         brain.dashEnabled = prefs.getBoolean("dash", true);
         keyThread = new HandlerThread("keys");
         keyThread.start();
@@ -183,8 +184,8 @@ public class BotService extends AccessibilityService {
         keys.set(0);
         play.setText("▶ Старт");
         info.setText("выключен");
-        prefs.edit().putFloat("lat2", brain.latency).putFloat("walk", brain.ph.walk).putFloat("jump3", brain.ph.jump)
-                .putFloat("grav3", brain.ph.grav).putFloat("cut3", brain.ph.cut).apply();
+        prefs.edit().putFloat("lat2", brain.latency).putFloat("walk", brain.ph.walk).putFloat("jump4", brain.ph.jump)
+                .putFloat("grav4", brain.ph.grav).putFloat("cut4", brain.ph.cut).apply();
     }
 
     private void run() {
@@ -228,6 +229,9 @@ public class BotService extends AccessibilityService {
                 record(now, k);
                 frames++;
                 if (now - lastUi > 500) {
+                    // уроки сохраняем на ходу: приложение могут закрыть в любой момент
+                    String les = brain.lessons.save();
+                    if (!les.equals(savedLessons)) prefs.edit().putString("lessons", savedLessons = les).apply();
                     final String t = brain.status + "\n" + Math.round(frames * 1000f / Math.max(1, now - lastUi)) + " к/с, "
                             + Math.round(brain.latency * 1000) + " мс\n" + facts();
                     frames = 0;
@@ -250,6 +254,7 @@ public class BotService extends AccessibilityService {
     }
 
     private int seenCancels;
+    private String savedLessons = "";
     private float bone;
 
     /** Числа, по которым настраивается бот. Видны на любом скриншоте. */
@@ -257,7 +262,7 @@ public class BotService extends AccessibilityService {
         for (Comp c : brain.scene.comps)
             if (c.type != Comp.PLATFORM && c.hn >= 8 && Math.abs(c.vx) > 20) bone = Math.abs(c.vx) * 2;
         JumpFit j = brain.fit;
-        return "сбоев " + keys.cancels + ": " + keys.kinds[0] + "/" + keys.kinds[1] + "/" + keys.kinds[2] + "/" + keys.kinds[3]
+        return brain.lessons.brief() + "\nсбоев " + keys.cancels + ": " + keys.kinds[0] + "/" + keys.kinds[1] + "/" + keys.kinds[2] + "/" + keys.kinds[3]
                 + "\nкости " + Math.round(bone)
                 + "\nпрыжок " + j.lastHold + "→" + j.lastTop + "/" + j.lastAir
                 + "\n№" + j.count + " " + r(brain.ph.jump) + " " + r(brain.ph.grav) + " " + r(brain.ph.cut) + " ±" + r(j.error);
@@ -300,7 +305,7 @@ public class BotService extends AccessibilityService {
                     .append(" s").append(s.sx).append(',').append(s.sy).append(s.blue ? " B" : " R").append(s.grav)
                     .append(" k").append(k).append(" t").append(brain.tap).append(brain.committed ? " c" : "")
                     .append(" d").append(Math.round(brain.planner.danger)).append(" L").append(Math.round(brain.latency * 1000))
-                    .append(" J").append(brain.ph.jump).append(" W").append(brain.ph.walk).append(" G").append(brain.ph.grav).append(" C").append(brain.ph.cut);
+                    .append(" J").append(brain.ph.jump).append(" W").append(brain.ph.walk).append(" G").append(brain.ph.grav).append(" C").append(brain.ph.cut).append(" H").append(s.hp).append(" E").append(Math.round(brain.lessons.lag() * 1000)).append(',').append(Math.round(brain.lessons.x()));
             for (Comp c : s.comps) comp(c, '|');
             for (Comp c : s.blasters) comp(c, '*');
             if (keys.cancels != lastCancels) {

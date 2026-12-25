@@ -124,7 +124,8 @@ final class Tracker {
         float dt = (now - o.ht[0]) / 1000f;
         // положение считаем от начала истории, чтобы не копить ошибку округления
         int dx = Math.round(o.hx[0] + o.vx * dt - (o.x0 + o.x1) / 2f);
-        int dy = Math.round(o.hy[0] + o.vy * dt - (o.y0 + o.y1) / 2f);
+        // кость, которая едет вбок, вверх-вниз не прыгает
+        int dy = Math.abs(o.vx) > 25 ? 0 : Math.round(o.hy[0] + o.vy * dt - (o.y0 + o.y1) / 2f);
         Comp g = new Comp();
         g.type = o.type;
         g.n = o.n;
@@ -212,6 +213,7 @@ final class Tracker {
                 c.vy = slope(c.hy, c.ht, c.hn);
                 if (Math.abs(c.vx) < 5) c.vx = 0;
                 if (Math.abs(c.vy) < 5) c.vy = 0;
+                if (clip && Math.abs(c.vx) > 40 && Math.abs(c.vy) < 40) c.vy = 0;
                 c.known = true;
             }
         }

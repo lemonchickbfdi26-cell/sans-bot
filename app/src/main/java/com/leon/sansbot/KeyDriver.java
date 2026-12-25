@@ -58,14 +58,22 @@ final class KeyDriver {
         long seg = SEG;
         boolean tap = false;
         if (tapMs > 0) {
-            boolean still = false;
-            for (int i = 0; i < N; i++) still |= (tapBit & (1 << i)) != 0 && cur[i] != null;
-            if (!still) {
-                tap = true;
-                k = tapKeys;
-                seg = tapMs;
-                tapMs = 0;
-            }
+            tap = true;
+            k = tapKeys;
+            seg = tapMs;
+            tapMs = 0;
+        }
+        // Запись боя показала: отпустить одну кнопку и нажать другую одним жестом нельзя - Android срывает оба.
+        // Поэтому при любой смене сначала отпускаем всё, а следующим жестом нажимаем новое.
+        boolean some = false, differ = false;
+        for (int i = 0; i < N; i++) {
+            some |= cur[i] != null;
+            differ |= (cur[i] != null) != ((k & (1 << i)) != 0);
+        }
+        if (some && differ) {
+            if (tap) tapMs = (int) seg; // прыжок подождёт следующего жеста
+            tap = false;
+            k = 0;
         }
         GestureDescription.Builder b = new GestureDescription.Builder();
         GestureDescription.StrokeDescription[] next = new GestureDescription.StrokeDescription[N];

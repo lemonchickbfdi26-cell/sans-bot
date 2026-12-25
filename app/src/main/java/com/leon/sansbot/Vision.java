@@ -63,6 +63,8 @@ final class Vision {
         s.w = box[2] - box[0] + 1; s.h = box[3] - box[1] + 1;
 
         findSoul(s);
+        if (s.hasSoul) eraseRing(f, s, cs);
+        readHp(f, s, cs);
         stamp++;
         for (int y = s.by; y < s.by + s.h; y++)
             for (int x = s.bx; x < s.bx + s.w; x++) {
@@ -81,6 +83,41 @@ final class Vision {
         joinPlatforms(s);
         findBlasters(s, now);
         return s;
+    }
+
+    /** Вокруг сердца игра рисует тонкую обводку (белую или голубую). Это не кость - стираем. */
+    private void eraseRing(Frame f, Scene s, float cs) {
+        int cx = Math.round(s.sx) + s.bx, cy = Math.round(s.sy) + s.by, d = Math.max(2, Math.round(cs));
+        for (int y = Math.max(s.by, cy - 17); y <= Math.min(s.by + s.h - 1, cy + 17); y++)
+            for (int x = Math.max(s.bx, cx - 17); x <= Math.min(s.bx + s.w - 1, cx + 17); x++) {
+                int i = y * gw + x, t = g[i];
+                if (t != WHITE && t != CYAN) continue;
+                int r = Math.max(Math.abs(x - cx), Math.abs(y - cy));
+                if (r < 5) continue;
+                int px = (int) ((x + 0.5f) * cs), py = (int) ((y + 0.5f) * cs), n = 0;
+                for (int k = 0; k < 8; k++) {
+                    int qx = px + DX[k] * d, qy = py + DY[k] * d;
+                    if (qx < 0 || qy < 0 || qx >= f.w || qy >= f.h) continue;
+                    int q = classify(f.get(qx, qy));
+                    if (q == WHITE || q == CYAN) n++;
+                }
+                if (n < 3) g[i] = NONE;
+            }
+    }
+
+    /** Полоски здоровья трёх героев стоят под рамкой на одном и том же месте. */
+    private void readHp(Frame f, Scene s, float cs) {
+        float u = f.h / 720f, mid = (s.bx + s.w / 2f) * cs;
+        int yellow = 0, red = 0;
+        for (int c = -1; c <= 1; c++)
+            for (int x = -34; x < 34; x += 2) {
+                int px = Math.round(mid + (c * 294 + x) * u), py = Math.round(604 * u);
+                if (px < 0 || px >= f.w || py >= f.h) return;
+                int q = f.get(px, py), r = q >> 16 & 255, gr = q >> 8 & 255, b = q & 255;
+                if (r > 190 && gr > 190 && b < 110) yellow++;
+                else if (r > 190 && gr < 70 && b < 70) red++;
+            }
+        if (yellow + red > 80) s.hp = yellow;
     }
 
     /** Белая окантовка платформы - часть платформы, а не кость. */

@@ -8,6 +8,8 @@ final class Scene {
     static final int DOWN = 0, LEFT = 1, UP = 2, RIGHT = 3;
     int bx, by, w, h;
     boolean hasBox, hasSoul, blue;
+    /** Сколько жёлтого осталось в полосках здоровья, -1 - не видно. */
+    int hp = -1;
     int grav = DOWN;
     float sx, sy;
     List<Comp> comps = new ArrayList<>();
