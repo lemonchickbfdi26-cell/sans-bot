@@ -25,7 +25,8 @@ final class KeyDriver {
     volatile int cancels;
     /** Что на самом деле нажато и сколько мс Android выполнял последний жест - для записи боя. */
     volatile int down, took;
-    private long sent;
+    private long sent, pressedAt;
+    private static final int MIN_PRESS = 55;
     /** Почему сорвались последние жесты - для записи боя. */
     volatile String why = "";
     private int tapKeys, tapBit, tapMs;
@@ -73,7 +74,15 @@ final class KeyDriver {
             some |= cur[i] != null;
             differ |= (cur[i] != null) != ((k & (1 << i)) != 0);
         }
-        if (some && differ) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (some && differ && now - pressedAt < MIN_PRESS) {
+            // после слишком короткого нажатия игра теряет следующее - додерживаем
+            if (tap) tapMs = (int) seg;
+            tap = false;
+            seg = SEG;
+            k = 0;
+            for (int i = 0; i < N; i++) if (cur[i] != null) k |= 1 << i;
+        } else if (some && differ) {
             if (tap) tapMs = (int) seg; // прыжок подождёт следующего жеста
             tap = false;
             k = 0;
@@ -116,6 +125,7 @@ final class KeyDriver {
             drop();
             return;
         }
+        if (!some) pressedAt = now;
         System.arraycopy(next, 0, cur, 0, N);
         sent = android.os.SystemClock.uptimeMillis();
         down = k;

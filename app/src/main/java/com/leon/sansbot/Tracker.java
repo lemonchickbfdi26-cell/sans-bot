@@ -83,7 +83,10 @@ final class Tracker {
             if (c.type == Comp.PLATFORM && c.known && c.hn >= 3 && c.x0 > 0) v.add(c.vx);
             if (c.type == Comp.WHITE && c.w() <= 6 && c.h() < 28 && c.y1 >= s.h - 2) low++;
         }
-        if (v.size() > 0) {
+        if (s.platforms && s.w > 170 && s.w < 190) {
+            // в этой рамке мир всегда едет с одной скоростью: ждать замера незачем, карта нужна с первого кадра
+            scroll = -60;
+        } else if (v.size() > 0) {
             java.util.Collections.sort(v);
             float m = v.get(v.size() / 2);
             if (m > -85 && m < -45) scroll = -60;

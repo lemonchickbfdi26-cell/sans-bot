@@ -89,7 +89,7 @@ public class Sim {
                 if (up && !jumpHeld && ground) v = jump;
                 else if (!ground || v != 0) {
                     if (!up && v > cut) v = cut;
-                    v -= (v > 4 ? 0.2f : v > 1 ? 0.5f : v > -0.5f ? 0.2f : v > -8 ? 0.6f : 0) * dt * gscale;
+                    v -= (v > 3 ? 0.2f : v > 1 ? 0.5f : v > -0.5f ? 0.2f : v > -4.8f ? 0.4f : v > -8 ? 0.2f : 0) * dt * gscale;
                 }
                 if (ground && v == 0) v = -0.2f;
             }
@@ -98,12 +98,12 @@ public class Sim {
             ground = false;
             if (side) { y += mv; x += grav == 1 ? d : -d; } else { x += mv; y += grav == 2 ? d : -d; }
             if (grav == 0) for (Ob o : obs) if (o.plat && t >= o.from && x > o.x - 4 && x < o.x + o.w + 4 && v <= 0 && oy + PL <= o.y + 3 && y + PL >= o.y) { y = o.y - PL; v = 0; ground = true; x += o.vx / 30; }
-            float lo = 8, hx = bw - 8, hy = bh - 8;
+            float lo = grav == 2 && bw < 200 ? 6 : 8, hx = bw - 8, hy = bh - 8;
             if (grav == 0 && y >= hy || grav == 2 && y <= lo || grav == 1 && x <= lo || grav == 3 && x >= hx) { v = 0; ground = true; }
             if (v > 0 && (grav == 0 && y <= lo || grav == 2 && y >= hy || grav == 1 && x >= hx || grav == 3 && x <= lo)) v = 0;
         }
         if (ground) dashUsed = false;
-        x = Math.max(8, Math.min(bw - 8, x)); y = Math.max(8, Math.min(bh - 8, y));
+        x = Math.max(8, Math.min(bw - 8, x)); y = Math.max(blue && grav == 2 && bw < 200 ? 6 : 8, Math.min(bh - 8, y));
         boolean moved = Math.abs(x - ox) + Math.abs(y - oy) > 0.05f;
         for (Ob o : obs) {
             if (o.plat || o.ring || o.harmless || t < o.from || t >= o.to) continue;
@@ -210,16 +210,25 @@ public class Sim {
         }
     }
 
+    /** Как в записи настоящего боя: после нажатия короче двух кадров следующее нажатие игра не замечает. */
+    static boolean LOSS = true;
+
     /** bot=0 - стоять, 1 - бот */
     static int[] run(int a, long seed, boolean bot, float delay, float walkK, float gK, float fps) {
         Sim s = new Sim(); s.setup(a, new Random(seed)); s.walk *= walkK; s.gscale = gK > 0 ? gK : 1; if (gK < 0) s.jump *= -gK;
         Brain b = keep != null ? keep : new Brain(); if (noScripts) b.memory.useScripts = false; b.reset();
         TreeMap<Float, Integer> q = new TreeMap<>();
-        int keys = 0, sent = 0; float free = 0, nextF = 0; long ns = 0; int nf = 0; Random jit = new Random(seed);
+        int keys = 0, was = 0, last = 0; float downT = -9, upT = -9, lastLen = 9; boolean lost = false; int sent = 0; float free = 0, nextF = 0; long ns = 0; int nf = 0; Random jit = new Random(seed);
         for (int i = 0; i < s.dur * 60; i++) {
             float t = i / 60f;
             while (!q.isEmpty() && q.firstKey() <= t) keys = q.pollFirstEntry().getValue();
-            if (i % 2 == 0) s.tick(t, keys);
+            if (keys != was) {
+                if (keys != 0) lost = LOSS && last != 0 && t - upT < .07f && lastLen < .045f && last != keys;
+                if (was != 0) { last = was; lastLen = t - downT; upT = t; }
+                if (keys != 0) downT = t;
+                was = keys;
+            }
+            if (i % 2 == 0) s.tick(t, lost ? 0 : keys);
             if (bot && t >= nextF) {
                 Frame f = s.render(t);
                 long z = System.nanoTime();
@@ -229,7 +238,7 @@ public class Sim {
                 // телефон не умеет сменить кнопку одним жестом: сначала отпускает, потом жмёт
                 // новая команда отменяет ещё не дошедшие старые
                 if (!b.committed && at > free) q.tailMap(at, true).clear();
-                if (!b.committed && sent != 0 && (sent & 31) != k) { q.put(at, 0); at += .04f; }
+                if (!b.committed && sent != 0 && (sent & 31) != k) { q.put(at, 0); at += .025f; }
                 if (!b.committed) sent = b.tap > 0 ? k & ~b.jumpKey : k;
                 at = Math.max(at, free);
                 if (b.tap > 0) { q.put(at, k); free = at + b.tap / 1000f; q.put(free, k & ~b.jumpKey); free += .001f; }

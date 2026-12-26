@@ -43,6 +43,8 @@ final class Brain {
         hn = 0;
         model = null;
         logN = 0;
+        giantAt = -9999;
+        changedAt = 0;
         tap = 0;
         commitUntil = jumpAgain = flyUntil = 0;
         spent = false;
@@ -135,9 +137,19 @@ final class Brain {
             return poke(now, 15);
         }
 
+        boolean turned = s.blue && lastBlue && s.grav != lastGrav && !guess;
         if (s.blue != lastBlue || s.grav != lastGrav) hn = 0;
         lastBlue = s.blue;
         lastGrav = s.grav;
+        if (turned && held != 0 && now >= commitUntil) {
+            // перевернуло, а кнопка ещё зажата: «в сторону» только что стало «прыгнуть». Отпускаем
+            tap = 0;
+            committed = false;
+            held = 0;
+            changedAt = now;
+            log(now, 0);
+            return 0;
+        }
         if (hn == hx.length) {
             System.arraycopy(hx, 1, hx, 0, hn - 1);
             System.arraycopy(hy, 1, hy, 0, hn - 1);
@@ -184,9 +196,27 @@ final class Brain {
             for (Comp c : maps.known() ? planner.ahead : new java.util.ArrayList<Comp>()) if (c.type == Maps.RING && Math.abs(s.sx - (c.x0 + c.x1) / 2f) < 8 && Math.abs(s.sy - (c.y0 + c.y1) / 2f) < 8) spent = false;
         } else spent = false;
         planner.dashSpent = spent;
-        if (memory.drill() && s.blue) return drill(s, now);
+        if (!s.blue) {
+            int edge = giants(s, now);
+            if (edge >= 0) return edge;
+        }
+        // игра теряет нажатие, если перед ним было совсем короткое: начатое держим хотя бы три кадра
+        boolean fresh = (held & 15) != 0 && now - changedAt < MIN_PRESS;
+        if (memory.drill() && s.blue) return fresh ? held : drill(s, now);
         planner.noJump = now < jumpAgain ? (int) Math.ceil((jumpAgain - now) / 33.4) : 0;
         int keys = planner.plan(s, vUp, held & 15, latency, dashOk, pending, before);
+        // угроз нет - и прыгать незачем: в прыжке любая голубая кость бьёт
+        if (s.blue && !s.platforms && s.comps.isEmpty() && s.beams.isEmpty() && (keys & Planner.Z) == 0) {
+            keys &= ~Planner.fromCanon(Planner.U, s.grav);
+            planner.hop = 0;
+        }
+        if (fresh) {
+            keys = held & 15;
+            planner.hop = 0;
+        } else if (stuck(s, now)) {
+            keys = 0;
+            planner.hop = 0;
+        }
         // пока держим длинный прыжок, стороны не меняем: смена кнопок оборвала бы прыжок
         int up = s.blue ? Planner.fromCanon(Planner.U, s.grav) : 0;
         if ((held & up) != 0 && (keys & up) != 0 && (keys & Planner.Z) == 0 && planner.route == null) keys = held & 15;
@@ -218,6 +248,7 @@ final class Brain {
             onY = prevY;
             prevQuiet = false;
         }
+        if (keys != held) changedAt = now;
         held = keys;
         log(now, keys);
         if (planner.hop > 0) {
@@ -235,6 +266,45 @@ final class Brain {
         return keys;
     }
 
+    static int MIN_PRESS = 50, TAP = 112;
+    private long changedAt, giantAt = -9999, stillAt;
+    private float stillX, stillY;
+
+    /** Держим стрелку, а сердце стоит посреди рамки: игра нажатие потеряла, надо отпустить и нажать заново. */
+    private boolean stuck(Scene s, long now) {
+        if (s.blue || (held & 15) == 0 || Math.abs(s.sx - stillX) + Math.abs(s.sy - stillY) > 1.2f) {
+            stillX = s.sx;
+            stillY = s.sy;
+            stillAt = now;
+            return false;
+        }
+        boolean wall = (held & 1) != 0 && s.sx < 4.2f || (held & 4) != 0 && s.sy < 3.7f || (held & 2) != 0 && s.sx > s.w - 5.7f || (held & 8) != 0 && s.sy > s.h - 5.7f;
+        if (wall || now - stillAt < 170 || now - changedAt < 230) return false;
+        stillAt = now;
+        return true;
+    }
+
+    /** Два огромных бластера заливают всё, кроме кромки. Встаём к краю и не отходим, пока луч не погаснет совсем. */
+    private int giants(Scene s, long now) {
+        int n = 0;
+        for (Comp c : s.blasters) if (c.h() > 80) n++;
+        boolean glow = false;
+        for (Comp c : s.comps) glow |= c.w() >= s.w - 2 && c.h() >= 6;
+        if (n > 0 || glow && now - giantAt < 600) giantAt = now;
+        // во вспышке не видно ничего, поэтому ждём ещё чуть-чуть
+        if (now - giantAt > 90 || s.w > 110) return -1;
+        int keys = s.sy < s.h / 2f ? Planner.U : Planner.D;
+        if (stuck(s, now)) keys = 0;
+        if (keys != held) {
+            if ((held & 15) != 0 && now - changedAt < MIN_PRESS) return held;
+            changedAt = now;
+        }
+        held = keys;
+        log(now, keys);
+        status = "гиганты: стою у края";
+        return keys;
+    }
+
     /** Известная атака как ритм-игра: стоим на месте и прыгаем точно по нотам. */
     private int drill(Scene s, long now) {
         boolean side = s.grav == Scene.LEFT || s.grav == Scene.RIGHT;
@@ -246,12 +316,12 @@ final class Brain {
         jumpKey = Planner.fromCanon(Planner.U, s.grav);
         boolean ground = s.ry(s.sx, s.sy) > (side ? s.w : s.h) - 7;
         float wait = Float.isNaN(left) ? 9999 : left - lead[0] - reach;
-        if (home >= 0 && Math.abs(p - home) > (held != 0 ? 2.5f : 4) && wait > 130) {
+        if (home >= 0 && Math.abs(p - home) > (held != 0 ? 1.5f : 3) && wait > 130) {
             keys = side ? (p > home ? Planner.U : Planner.D) : p > home ? Planner.L : Planner.R;
         }
         // кадр приходит раз в ~30 мс: жмём на ближайшем к нужному моменту
         if (wait < 16 && now >= jumpAgain) {
-            tap = 100;
+            tap = home >= 0 ? TAP : 100;
             keys = jumpKey;
             commitUntil = now + tap;
             jumpAgain = now + 330;
@@ -262,6 +332,7 @@ final class Brain {
             status = "ритм! " + Math.round(memory.miss * 10) / 10f + (ground ? "" : " в воздухе");
             return keys;
         }
+        if (keys != held) changedAt = now;
         held = keys;
         log(now, keys);
         status = "ритм! жду " + (wait > 9000 ? "-" : Math.round(wait)) + " мс";

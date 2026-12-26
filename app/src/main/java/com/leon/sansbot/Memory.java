@@ -110,6 +110,9 @@ final class Memory {
 
     private void put(Tape t) { tapes.computeIfAbsent(t.key, k -> new ArrayList<>()).add(t); }
 
+    /** За сколько мс до встречи костей отрываться: вверх ногами проём дальше от «пола», и до него лететь дольше. */
+    static int LEAD0 = 185, LEAD2 = 172;
+
     private void scripts() {
         // Вступление: сердце на потолке, голубая кость во всю высоту, за ней волна костей слева
         Script w = new Script("B2_87x86", 87, 86, 2200, 1200);
@@ -141,7 +144,7 @@ final class Memory {
                 }
             }
             // у центра встречные кости сходятся одновременно: один прыжок на пару
-            for (int i = 0; i < 6; i++) a.beats.add(new float[]{(59.5f + 58 * i) / 0.09f, 0, 200});
+            for (int i = 0; i < 6; i++) a.beats.add(new float[]{(59.5f + 58 * i) / 0.09f, 0, g == 0 ? LEAD0 : LEAD2});
             a.home = 59.5f;
             put(a);
         }

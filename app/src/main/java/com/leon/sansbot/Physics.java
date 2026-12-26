@@ -11,12 +11,13 @@ final class Physics {
     /** Насколько центр сердца выше верхней линии платформы, когда стоит на ней. */
     static final float ON = 2.6f;
 
-    /** Ускорение за шаг, как в Undertale. */
+    /** Ускорение за шаг, снято с длинных прыжков и падений в записи: падает сердце заметно мягче, чем в Undertale. */
     static float accel(float v) {
-        if (v > 2f) return -0.1f;
+        if (v > 1.5f) return -0.1f;
         if (v > 0.5f) return -0.25f;
         if (v > -0.25f) return -0.1f;
-        if (v > -4f) return -0.3f;
+        if (v > -2.4f) return -0.2f;
+        if (v > -4f) return -0.1f;
         return 0;
     }
 
