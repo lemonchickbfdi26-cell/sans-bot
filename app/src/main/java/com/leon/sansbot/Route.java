@@ -30,7 +30,7 @@ final class Route {
         return (((t * (NX / XS + 1) + x) * nu + u) * VN + vi) * 2 + used;
     }
 
-    private static final Route[] ALL = new Route[2];
+    private static final Route[] ALL = new Route[4];
 
     static synchronized Route get(int i) {
         if (ALL[i] == null) ALL[i] = load("route" + i + ".gz");

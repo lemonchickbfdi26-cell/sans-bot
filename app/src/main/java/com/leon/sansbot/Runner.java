@@ -15,7 +15,11 @@ final class Runner {
     private static final float EDGE = .6f;
     private static final Physics ph = new Physics();
 
-    float[][][] bones = new float[SPAN][][], plats = new float[SPAN][][], rings = new float[SPAN][][];
+    /** Правый край и нужно ли держаться правее: на едущих картах слева платформы кончаются. */
+    float xmax = 177;
+    boolean lean = true;
+
+    float[][][] zones = new float[SPAN][][], bones = new float[SPAN][][], plats = new float[SPAN][][], rings = new float[SPAN][][];
     float[] ceil = new float[SPAN];
 
     // текущее сердце
@@ -23,11 +27,12 @@ final class Runner {
     boolean ground, used;
 
     void see(int k, List<float[]> world, float top) {
-        List<float[]> b = new ArrayList<>(), p = new ArrayList<>(), r = new ArrayList<>();
-        for (float[] i : world) if (i[2] > -10 && i[1] < 192) (i[0] == Maps.RING ? r : i[0] == Comp.PLATFORM ? p : b).add(i);
+        List<float[]> z = new ArrayList<>(), b = new ArrayList<>(), p = new ArrayList<>(), r = new ArrayList<>();
+        for (float[] i : world) if (i[2] > -10 && i[1] < 192) (i[0] == Stage.ZONE ? z : i[0] == Maps.RING ? r : i[0] == Comp.PLATFORM ? p : b).add(i);
         bones[k] = b.toArray(new float[0][]);
         plats[k] = p.toArray(new float[0][]);
         rings[k] = r.toArray(new float[0][]);
+        zones[k] = z.toArray(new float[0][]);
         ceil[k] = top;
     }
 
@@ -41,7 +46,8 @@ final class Runner {
             if (d < 3.6f) c = Math.max(c, 16);
             else if (d < 5) c = Math.max(c, 3);
         }
-        if (x < 14) c += (14 - x) * .08f;
+        for (float[] b : zones[t]) if (u < b[3] && u > b[4]) c += b[5];
+        if (lean && x < 14) c += (14 - x) * .08f;
         return c;
     }
 
@@ -63,7 +69,7 @@ final class Runner {
                 u = top;
                 v = 0;
                 ground = true;
-                vx -= 2;
+                vx += p.length > 5 ? p[5] : -2;
                 // у самого края стоять опасно: опоздали на кадр - и уже падаем
                 float edge = Math.min(x - p[1], p[2] - x);
                 if (edge < 4) acc += (4 - edge) * EDGE;
@@ -78,7 +84,7 @@ final class Runner {
             u = ceil[t] - 3;
             if (v > 0) v = 0;
         }
-        x = Math.max(3, Math.min(177, x + vx));
+        x = Math.max(3, Math.min(xmax, x + vx));
         if (ground) used = false;
         for (float[] r : rings[t]) if (Math.abs(x - (r[1] + r[2]) / 2) < 7 && Math.abs(u - (r[3] + r[4]) / 2) < 7) used = false;
         float c = contact(t, x, u);
@@ -151,7 +157,7 @@ final class Runner {
     float best;
 
     /** Лучшее действие из этого места: два хода перебором, дальше таблица. off - сдвиг карты на нулевом шаге. */
-    int choose(Route r, float off, boolean side, int held) {
+    int choose(Route r, float off, float per, boolean side, int held) {
         float x0 = x, u0 = u, v0 = v;
         boolean g0 = ground, s0 = used;
         best = 1e9f;
@@ -169,7 +175,7 @@ final class Runner {
                 acc = c1;
                 int k = act(n, b, a % 3 != 0 && a < D0 || a >= 3 && a < D0 && b >= D0);
                 if (k == 0) continue;
-                m = Math.min(m, acc + r.cost(off - 2 * (n + k), x, u, v, ground, used));
+                m = Math.min(m, acc + r.cost(off - per * (n + k), x, u, v, ground, used));
             }
             if ((keys(a) & 7) != (held & 7)) m += .02f;
             if (m < best) {

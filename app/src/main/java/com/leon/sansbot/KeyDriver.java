@@ -25,7 +25,9 @@ final class KeyDriver {
     volatile int cancels;
     /** Что на самом деле нажато и сколько мс Android выполнял последний жест - для записи боя. */
     volatile int down, took;
-    private long sent, pressedAt;
+    private long sent, pressedAt, freeAt;
+    /** Сколько все кнопки должны побыть отпущенными перед рывком: в записях хватало 50 мс и не хватало 37. */
+    private static final int CLEAN = 70;
     private static final int MIN_PRESS = 55;
     /** Почему сорвались последние жесты - для записи боя. */
     volatile String why = "";
@@ -61,6 +63,16 @@ final class KeyDriver {
         int k = want;
         long seg = SEG;
         boolean tap = false;
+        if (tapMs > 0 && (tapKeys & 16) != 0) {
+            // рывок сразу после отпускания игра понимает неправильно: теряет стрелку или не замечает вовсе
+            boolean free = true;
+            for (int i = 0; i < N; i++) free &= cur[i] == null;
+            long since = android.os.SystemClock.uptimeMillis() - freeAt;
+            if (free && since < CLEAN) {
+                h.postDelayed(this::pump, CLEAN - since);
+                return;
+            }
+        }
         if (tapMs > 0) {
             tap = true;
             k = tapKeys;
@@ -147,6 +159,7 @@ final class KeyDriver {
             cur[i] = null;
             shifted[i] = false;
         }
+        freeAt = android.os.SystemClock.uptimeMillis();
         cancels++;
         kinds[kind]++;
         // чем быстрее нажмём снова, тем меньше заметит игра
@@ -158,6 +171,10 @@ final class KeyDriver {
         public void onCompleted(GestureDescription d) {
             busy = false;
             took = (int) (android.os.SystemClock.uptimeMillis() - sent);
+            boolean free = true;
+            for (int i = 0; i < N; i++) free &= cur[i] == null;
+            if (free && down != 0 || kind == 1) freeAt = android.os.SystemClock.uptimeMillis();
+            if (free) down = 0;
             pump();
         }
 

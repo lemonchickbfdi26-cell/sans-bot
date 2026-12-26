@@ -33,8 +33,7 @@ final class Brain {
     Brain() {
         // таблицы большие, распаковываем заранее и не в главном потоке
         new Thread(() -> {
-            Route.get(0);
-            Route.get(1);
+            for (int i = 0; i < 4; i++) Route.get(i);
         }).start();
     }
 
@@ -44,6 +43,7 @@ final class Brain {
         model = null;
         logN = 0;
         giantAt = platAt = releasedAt = -9999;
+        stage.reset();
         cocked = 0;
         maps.reset();
         changedAt = 0;
@@ -103,7 +103,7 @@ final class Brain {
         lessons.see(s, now);
         watchHp(s);
         planner.homeX = lessons.x();
-        lessons.exact = memory.scripted() || maps.known();
+        lessons.exact = memory.scripted() || maps.known() || stage.on();
         if (s.blue) planner.calm = true;
         if (s.platforms) platAt = now;
         else if (maps.known() && s.blue && s.grav == Scene.DOWN && s.w > 170 && s.w < 190 && now - platAt < 1500) {
@@ -125,8 +125,11 @@ final class Brain {
             maps.reset();
             planner.ahead = new java.util.ArrayList<>();
         }
+        stage.see(s, now);
+        boolean staged = stage.on() && Route.get(stage.kind) != null;
+        planner.stage = staged ? stage : null;
         planner.mapped = maps.known();
-        planner.route = maps.known() ? Route.get(maps.which()) : null;
+        planner.route = staged ? Route.get(stage.kind) : maps.known() ? Route.get(maps.which()) : null;
         planner.off = maps.off();
         planner.world = maps.which() == 0 ? Maps.LOW : Maps.HIGH;
         // широкая рамка без движения = меню, выбирает человек
@@ -203,7 +206,7 @@ final class Brain {
         // рывок нужен только на платформах; среди костей он уносит из безопасного центра
         boolean plat = false;
         for (Comp c : s.comps) plat |= c.type == Comp.PLATFORM;
-        boolean dashOk = dashEnabled && (plat || s.platforms) && s.blue && now - lastDash > 420;
+        boolean dashOk = dashEnabled && (plat || s.platforms || stage.on()) && s.blue && now - lastDash > 420;
         Scene k0 = s;
         if (plat && s.blue && s.grav == Scene.DOWN) {
             if (planner.stands(k0) && now - lastDash > 420) spent = false;
@@ -228,7 +231,10 @@ final class Brain {
         }
         planner.noJump = now < jumpAgain ? (int) Math.ceil((jumpAgain - now) / 33.4) : 0;
         planner.recent = now - releasedAt < GAP - 15;
+        long t0 = System.nanoTime();
         int keys = planner.plan(s, vUp, held & 15, latency, dashOk, pending, before);
+        float spentMs = (System.nanoTime() - t0) / 1e6f;
+        if (adaptive) planner.quality = spentMs > 28 ? Math.max(.05f, planner.quality * Math.max(.4f, 24 / spentMs)) : Math.min(1, planner.quality * (spentMs < 14 ? 1.15f : 1));
         // угроз нет - и прыгать незачем: в прыжке любая голубая кость бьёт
         if (s.blue && !s.platforms && s.comps.isEmpty() && s.beams.isEmpty() && (keys & Planner.Z) == 0) {
             keys &= ~Planner.fromCanon(Planner.U, s.grav);
@@ -248,7 +254,7 @@ final class Brain {
             if ((held & 15) != 0 || now - releasedAt < GAP - 15) {
                 cocked = keys;
                 cockedAt = ((held & 15) != 0 ? now : releasedAt) + GAP;
-                if (held != 0) releasedAt = changedAt = now;
+                if (held != 0) { changedAt = now; releasedAt = late(now); cockedAt = releasedAt + GAP; }
                 held = 0;
                 log(now, 0);
                 status = "готовлю рывок";
@@ -265,7 +271,7 @@ final class Brain {
         }
         if (keys != held) {
             changedAt = now;
-            if ((held & 15) != 0 && (keys & 15) == 0) releasedAt = now;
+            if ((held & 15) != 0 && (keys & 15) == 0) releasedAt = late(now);
         }
         held = keys;
         log(now, keys);
@@ -276,15 +282,19 @@ final class Brain {
             commitUntil = now + tap;
             held = keys & ~jumpKey;
             log(commitUntil, held);
+            // длинное нажатие телефон отпускает позже, чем обещано: рывок сразу после него терял стрелку и летел прямо вверх
+            if ((held & 15) == 0) releasedAt = commitUntil + 25;
             fit.press(now, tap);
             jumpAgain = now + 330;
         }
-        status = (maps.known() ? "по карте! " : memory.knows() ? "помню! " : "") + (s.blue ? "синее " + "↓←↑→".charAt(s.grav) : "красное") + "  угроз: " + s.comps.size()
+        status = (stage.on() ? stage.kind == Stage.GUNS ? "пушки! " : "башня! " : maps.known() ? "по карте! " : memory.knows() ? "помню! " : "") + (s.blue ? "синее " + "↓←↑→".charAt(s.grav) : "красное") + "  угроз: " + s.comps.size()
                 + (s.beams.isEmpty() ? "" : " +луч " + s.beams.size()) + (planner.danger > 60 ? "  !!!" : "");
         return keys;
     }
 
     private int cocked;
+    private long late(long now) { return now - commitUntil < 70 ? now + 25 : now; }
+
     private long cockedAt, releasedAt = -9999;
     /** Записи: рывок срабатывал каждый раз, когда стрелки до него были отпущены хотя бы два кадра, и ни разу, когда меньше. */
     static int GAP = 80;
@@ -311,6 +321,10 @@ final class Brain {
         status = "РЫВОК!";
         return keys;
     }
+
+    final Stage stage = new Stage();
+    /** Подстраиваться под скорость телефона (в симуляторе выключено, чтобы прогоны повторялись). */
+    boolean adaptive = true;
 
     static int MIN_PRESS = 50, TAP = 112;
     private long platAt = -9999, changedAt, giantAt = -9999, stillAt;
@@ -377,7 +391,7 @@ final class Brain {
             commitUntil = now + tap;
             // кнопке прыжка нужно побыть отпущенной, иначе игра не заметит нового нажатия
             jumpAgain = Math.max(now + 330, commitUntil + 70);
-            if ((held & 15) == 0) releasedAt = commitUntil;
+            if ((held & 15) == 0) releasedAt = commitUntil + 25;
             log(now, keys);
             held = 0;
             log(commitUntil, 0);

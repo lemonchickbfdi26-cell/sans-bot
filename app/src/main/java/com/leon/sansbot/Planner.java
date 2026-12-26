@@ -53,7 +53,7 @@ final class Planner {
         lat = latSec;
         raw = s0;
         hop = 0;
-        if (s.blue && s0.grav == Scene.DOWN && route != null && s0.platforms) return run(s0, vUp, held, dashOk, pending, prevKeys);
+        if (s.blue && s0.grav == Scene.DOWN && route != null && (s0.platforms || stage != null)) return run(s0, vUp, held, dashOk, pending, prevKeys);
         paint(s);
         if (!s.blue) return red(s, held, pending);
         int[] pc = new int[pending.length];
@@ -68,26 +68,43 @@ final class Planner {
     private int run(Scene s, float vUp, int held, boolean dashOk, int[] pending, int prevKeys) {
         rings = new ArrayList<>();
         plats = new ArrayList<>();
-        flat = true;
-        for (float[] i : Maps.world(world, off)) {
+        flat = stage == null;
+        for (float[] i : stage == null ? Maps.world(world, off) : Stage.world(stage.kind, stage.n)) {
             Comp c = new Comp();
             c.type = (int) i[0];
             c.x0 = Math.round(i[1]);
             c.x1 = Math.round(i[2]);
             c.y0 = s.h - (int) i[3];
             c.y1 = s.h - 1 - (int) i[4];
-            c.vx = -60;
+            c.vx = stage == null ? -60 : i[5] * Stage.FPS;
+            c.vy = stage == null ? 0 : -i[6] * Stage.FPS;
             if (c.type == Comp.PLATFORM) plats.add(c);
             if (c.type == Maps.RING) rings.add(c);
         }
         St a = start(s, vUp, pending, prevKeys);
         a.dashUsed |= dashSpent || !dashOk;
-        for (int k = 0; k < Runner.SPAN; k++) {
+        if (stage != null) {
+            List<float[]> more = stage.extra(s);
+            for (int k = 0; k < Runner.SPAN; k++) {
+                float dt = lat * Stage.FPS + k;
+                List<float[]> z = Stage.world(stage.kind, stage.n + dt);
+                for (float[] i : more) z.add(new float[]{i[0], i[1] + i[5] * dt, i[2] + i[5] * dt, i[3] + i[6] * dt, i[4] + i[6] * dt, i[5], i[6]});
+                if (stage.kind == Stage.GUNS) for (float[] b : s.beams) {
+                    // пушку видно почти за секунду до выстрела; луч тоньше самой пушки
+                    float t = lat + k * Physics.DT;
+                    if (b[2] != 0 && t > b[5] && t < b[5] + 1.1f) z.add(new float[]{1, -9, 99, s.h - b[1] + 16, s.h - b[1] - 16, 0, 0});
+                }
+                runner.see(k, z, s.h);
+            }
+        } else for (int k = 0; k < Runner.SPAN; k++) {
             float o = off - 60 * (lat + k * Physics.DT);
             runner.see(k, Maps.world(world, o), Maps.top(world, o, s.h));
         }
         runner.set(a.x, h - a.y, a.v, a.ground, a.dashUsed);
-        int act = runner.choose(route, off - 60 * lat, (held & 3) != 0 || recent, held);
+        runner.xmax = stage == null ? 177 : s.w - 4;
+        runner.lean = stage == null;
+        float from = stage == null ? off - 60 * lat : Route.START - 2 * ((stage.kind == Stage.GUNS ? (stage.n % Stage.PERIOD + Stage.PERIOD) % Stage.PERIOD : stage.n) + lat * Stage.FPS);
+        int act = runner.choose(route, from, 2, (held & 3) != 0 || recent, held);
         danger = runner.best;
         int k = Runner.keys(act);
         if (act >= 3 && act < Runner.D0) {
@@ -159,6 +176,8 @@ final class Planner {
 
     /** Откуда брать будущее: null - считаем по скоростям, иначе из памяти атак. */
     Memory memory;
+    /** Какую долю вариантов телефон успевает перебрать. */
+    float quality = 1;
     private Scene raw;
     /** Атака известна наперёд: щели можно проходить впритирку. */
     private boolean sure;
@@ -197,6 +216,8 @@ final class Planner {
     Route route;
     float off;
     int[][] world;
+    /** Атака с пушками или башня: у них своя карта. */
+    Stage stage;
     private List<Comp> rings = new ArrayList<>();
     /** На сколько шагов смотреть вперёд. */
     private int hz = T;
@@ -581,7 +602,8 @@ final class Planner {
         a.dashUsed |= dashSpent;
         vNow = flat && route != null ? route.cost(off + scroll * lat, a.x, h - a.y, a.v, a.ground, a.dashUsed) : 0;
         // платформы без карты телефон считал по трети секунды на кадр - лучше грубее, но вовремя
-        final int width = flat && route == null ? Math.min(60, this.width) : this.width;
+        // не успеваем за игрой - перебираем меньше, успеваем - снова больше
+        final int width = Math.max(14, Math.round((flat && route == null ? Math.min(60, this.width) : this.width) * quality));
         final int fine = 6, layers = fine + (hz - fine) / 2;
         List<java.util.HashMap<Long, St>> maps = new ArrayList<>();
         for (int i = 0; i <= layers; i++) maps.add(new java.util.HashMap<>());

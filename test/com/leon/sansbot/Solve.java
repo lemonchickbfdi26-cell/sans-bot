@@ -12,11 +12,14 @@ public class Solve {
         int w = Integer.parseInt(a[0]);
         float slip = Float.parseFloat(a[1]);
         int[][] m = w == 0 ? Maps.LOW : Maps.HIGH;
-        int nu = w == 0 ? 32 : 72, T = w == 0 ? 336 : 450, N = T + 40, S = NV * 2, RING = 20;
+        int nu = w == 0 ? 32 : w == 3 ? 86 : 72, T = w == 0 ? 336 : w == 1 ? 450 : w == 2 ? 504 : 430, N = T + 40, S = NV * 2, RING = 20;
         Runner[] run = {new Runner(), new Runner()};
-        for (Runner r : run) { r.bones = new float[N][][]; r.plats = new float[N][][]; r.rings = new float[N][][]; r.ceil = new float[N];
-            for (int t = 0; t < N; t++) r.see(t, Maps.world(m, Route.START - 2 * t), Maps.top(m, Route.START - 2 * t, 64)); }
-        Route out = new Route(T / Route.TS + 1, nu);
+        for (Runner r : run) { r.bones = new float[N][][]; r.plats = new float[N][][]; r.rings = new float[N][][]; r.ceil = new float[N]; r.zones = new float[N][][];
+            if (w >= 2) { r.xmax = Stage.width(w) - 4; r.lean = false; }
+            for (int t = 0; t < N; t++) if (w >= 2) r.see(t, Stage.world(w, t), Stage.height(w)); else r.see(t, Maps.world(m, Route.START - 2 * t), Maps.top(m, Route.START - 2 * t, 64)); }
+        // пушки качаются по кругу: хватает одного круга с хвостиком
+        final int first = w == 2 ? Stage.PERIOD : 0, last = w == 2 ? first + Stage.PERIOD + 46 : T, wide = w >= 2 ? Stage.width(w) / 4 + 2 : NX;
+        Route out = new Route((last - first) / Route.TS + 1, nu);
         float[][] V = new float[RING][NX * nu * S];
         float[] raw = new float[NX * nu * S];
         int sx = nu * S;
@@ -24,7 +27,7 @@ public class Solve {
             final int tt = t;
             float[] cur = V[t % RING];
             Thread[] th = new Thread[2];
-            for (int q = 0; q < 2; q++) { final int h = q; th[q] = new Thread(() -> layer(run[h], V, cur, tt, T, nu, h)); th[q].start(); }
+            for (int q = 0; q < 2; q++) { final int h = q; th[q] = new Thread(() -> layer(run[h], V, cur, tt, T, nu, h, wide)); th[q].start(); }
             for (Thread z : th) z.join();
             // запас на промах: иногда сердце оказывается на шаг в стороне или бот опаздывает
             System.arraycopy(cur, 0, raw, 0, cur.length);
@@ -35,7 +38,7 @@ public class Solve {
                 if (!g && ui < nu - 1) w0 = Math.max(w0, raw[b + S]);
                 cur[b] = raw[b] * (1 - slip) + w0 * slip;
             }
-            if (t % Route.TS == 0) for (int i = 0; i < cur.length; i++) out.v[t / Route.TS * cur.length + i] = (byte) Math.min(255, Math.round(cur[i] / Route.UNIT));
+            if (t % Route.TS == 0 && t >= first && t <= last) for (int i = 0; i < cur.length; i++) out.v[(t - first) / Route.TS * cur.length + i] = (byte) Math.min(255, Math.round(cur[i] / Route.UNIT));
             if (t % 60 == 0) System.out.println("карта " + w + " t" + t + " с пола в центре " + cur[(22 * nu + 2) * S + GR * 2]);
         }
         File f = new File("app/src/main/resources/com/leon/sansbot/route" + w + ".gz"); f.getParentFile().mkdirs();
@@ -54,8 +57,8 @@ public class Solve {
         return (V[b] * (1 - uf) + V[b + S] * uf) * (1 - vf) + (V[b + 2] * (1 - uf) + V[b + S + 2] * uf) * vf;
     }
 
-    static void layer(Runner r, float[][] V, float[] cur, int t, int T, int nu, int half) {
-        for (int xi = half; xi < NX; xi += 2) for (int ui = 0; ui < nu; ui++) for (int vi = 0; vi < NV; vi++) for (int k = 0; k < 2; k++) {
+    static void layer(Runner r, float[][] V, float[] cur, int t, int T, int nu, int half, int wide) {
+        for (int xi = half; xi < wide; xi += 2) for (int ui = 0; ui < nu; ui++) for (int vi = 0; vi < NV; vi++) for (int k = 0; k < 2; k++) {
             float best = 1e9f, X = xi * 4, U = Math.max(4, ui * 2), W = vi == GR ? 0 : Route.V0 + vi * Route.DV; boolean g = vi == GR;
             if (g) {
                 float q = 99, top = U;

@@ -68,7 +68,7 @@ final class Vision {
         findSoul(s, now);
         if (s.hasSoul) eraseRing(f, s, cs);
         readHp(f, s, cs);
-        if (s.blue && s.w > 170 && s.w < 190 && cs > 2.2f) thin(f, s, cs, gx1);
+        if (s.blue && (s.w > 170 && s.w < 190 || s.h > 130) && cs > 2.2f) thin(f, s, cs, gx1);
         stamp++;
         for (int y = s.by; y < s.by + s.h; y++)
             for (int x = s.bx; x < s.bx + s.w; x++) {
@@ -158,6 +158,8 @@ final class Vision {
             Comp c = s.comps.get(i);
             boolean small = c.type == Comp.WHITE && c.w() <= 9 && c.h() >= 4 && c.h() <= 9 && c.y0 > 1 && c.y1 < s.h - 3;
             boolean line = c.type == Comp.WHITE && c.h() <= 2;
+            // в башне колец нет: мелкое белое там - огоньки, и они ранят
+            if (small && s.h > 130 && s.w < 130) continue;
             if (small && c.w() >= 6 && c.h() >= 5) s.rings.add(c);
             if (small || line || c.type == Comp.CYAN) s.comps.remove(i);
         }
