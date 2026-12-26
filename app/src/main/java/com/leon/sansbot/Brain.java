@@ -43,6 +43,7 @@ final class Brain {
         model = null;
         logN = 0;
         giantAt = platAt = releasedAt = -9999;
+        launch.reset();
         stage.reset();
         cocked = 0;
         maps.reset();
@@ -129,6 +130,7 @@ final class Brain {
         }
         stage.see(s, now);
         boolean staged = stage.on() && stage.route() != null;
+        if (staged && stage.kind == Stage.TOWER) launch.arm();
         planner.stage = staged ? stage : null;
         planner.mapped = maps.known();
         planner.route = staged ? stage.route() : maps.known() ? Route.get(maps.which()) : null;
@@ -153,6 +155,11 @@ final class Brain {
         if (s.blue != lastBlue || s.grav != lastGrav) hn = 0;
         lastBlue = s.blue;
         lastGrav = s.grav;
+        if (guess ? launch.on() : launch.see(s, now)) {
+            hn = 0;
+            model = null;
+            return thrown(s, now);
+        }
         if (turned && held != 0 && now >= commitUntil) {
             // перевернуло, а кнопка ещё зажата: «в сторону» только что стало «прыгнуть». Отпускаем
             tap = 0;
@@ -325,6 +332,7 @@ final class Brain {
     }
 
     final Stage stage = new Stage();
+    final Launch launch = new Launch();
     /** Подстраиваться под скорость телефона (в симуляторе выключено, чтобы прогоны повторялись). */
     boolean adaptive = true;
 
@@ -365,6 +373,37 @@ final class Brain {
         log(now, keys);
         status = "гиганты: стою у края";
         return keys;
+    }
+
+    /** Бросили о стену: длинный прыжок и рывок прочь от неё, ровно к началу луча. */
+    private int thrown(Scene s, long now) {
+        tap = 0;
+        if (now < commitUntil) {
+            committed = true;
+            return held;
+        }
+        committed = false;
+        int away = Planner.fromCanon(Planner.U, launch.grav), latMs = (int) ((latency + lessons.lag()) * 1000);
+        status = "швыряет " + "↓←↑→".charAt(launch.grav) + "  луч через " + Math.max(0, launch.left(now)) + " мс";
+        int a = launch.act(now, latMs);
+        if (a == Launch.DASH && dashEnabled) return dash(away | Planner.Z, now);
+        if (a == Launch.JUMP) {
+            tap = launch.hold;
+            jumpKey = away;
+            commitUntil = now + tap;
+            log(now, away);
+            held = 0;
+            log(commitUntil, 0);
+            releasedAt = commitUntil + 25;
+            changedAt = now;
+            return away;
+        }
+        if (held != 0) {
+            changedAt = now;
+            releasedAt = now;
+            log(now, 0);
+        }
+        return held = 0;
     }
 
     /** Известная атака как ритм-игра: стоим на месте и прыгаем точно по нотам. */

@@ -5,7 +5,7 @@ import java.util.*;
 /** Мини-бой для проверки: рисует атаки в картинку 1600x720 и считает попадания. Физика независима от планировщика. */
 public class Sim {
     static final int W = 1600, H = 720;
-    static class Ob { float x, y, w, h, vx, vy; int col; float from = 0, to = 99; float rise; boolean wld, plat, harmless, over, ring; float y0; float ex, ey; }
+    static class Ob { float x, y, w, h, vx, vy; int col; float from = 0, to = 99; float rise; boolean wld, plat, harmless, over, ring; float y0; float ex, ey; float[] line; }
     static final int WH = 0xFFFFFF, CY = 0x00A2E8, OR = 0xFF9A22, GR = 0x00B000;
 
     byte[] px = new byte[W * H * 4];
@@ -33,7 +33,7 @@ public class Sim {
     Frame render(float t) {
         Arrays.fill(px, (byte) 0);
         float bx0 = bx, by0 = by;
-        if (stage == 2) for (float f : shots) if (t > f && t < f + .2f) { int q = (int) (t * 30); bx += q % 2 * 14 - 7; by += (q / 2 % 2) * 12 - 6; }
+        if (stage == 2 || stage == 4) for (float f : shots) if (t > f && t < f + .2f) { int q = (int) (t * 30); bx += q % 2 * 14 - 7; by += (q / 2 % 2) * 12 - 6; }
         for (int i = 0; i < 4; i++) rect(33 + i * 155, 432, 143 + i * 155, 434, 0xF28334);
         rect(280, 105, 340, 180, 0xDB232B);
         rect(bx - 5, by - 5, bx + bw + 5, by + bh + 5, WH);
@@ -43,6 +43,7 @@ public class Sim {
             if (o.ring) { if (o.x > -14 && o.x < bw) { Ob q = new Ob(); q.x = o.x; q.y = o.y; q.w = 14; q.h = 12; q.col = WH; clip(q); q.x += 5; q.y += 5; q.w = q.h = 3; q.col = 0; clip(q); } }
             else if (o.plat && (o.vx == -120 || o.wld)) { for (int q = 0; q < 3; q++) rect(bx + o.x, by + o.y + new float[]{0, 4, 10}[q], bx + o.x + o.w, by + o.y + new float[]{1, 5, 11}[q], q == 0 ? 0x266626 : WH); }
             else if (o.plat) { Ob q = new Ob(); q.x = o.x; q.w = o.w; q.y = o.y; q.h = 3; q.col = GR; clip(q); q.y += 5; q.h = 4; q.col = WH; clip(q); }
+            else if (o.line != null) rect(bx + o.x, by + o.y, bx + o.x + o.line[0], by + o.y + o.line[1], o.col);
             else if (o.harmless) { float in = Math.max(0, 1 - (t - o.from) / .45f); float X = bx + o.x + o.ex * in * in, Y = by + o.y + o.ey * in * in; if (o.w == 86) rect(X, Y, X + o.w, Y + o.h, o.col); else for (int q = 0; q < 16; q++) { float c1 = (q + .5f) / 8 - 1, hw = (float) Math.sqrt(1 - c1 * c1) * (q % 2 == 0 ? .5f : .42f); rect(X + o.w * (.5f - hw), Y + o.h * q / 16, X + o.w * (.5f + hw), Y + o.h * (q + 1) / 16, o.col); }
                 rect(X + o.w * .2f, Y + o.h * .25f, X + o.w * .4f, Y + o.h * .5f, 0); rect(X + o.w * .6f, Y + o.h * .25f, X + o.w * .8f, Y + o.h * .5f, 0); }
             else if (!o.over) clip(o);
@@ -70,10 +71,10 @@ public class Sim {
     float armT = -9; boolean dashEnd; boolean zHeld; static final float PL = 5;
     int hits; float hitT; static StringBuilder where;
     void tick(float t, int k) { // 30 раз в секунду
-        while (!evs.isEmpty() && evs.get(0).t <= t) { Ev e = evs.remove(0); blue = e.blue; grav = e.grav; v = blue ? -12 : 0; ground = false; }
+        while (!evs.isEmpty() && evs.get(0).t <= t) { Ev e = evs.remove(0); blue = e.blue; grav = e.grav; v = blue ? stage == 4 ? -36 : -12 : 0; ground = false; dashN = 0; }
         float dt = 1f, ox = x, oy = y;
         for (Ob o : obs) if (t >= o.from && !o.wld) { o.x += o.vx / 30; o.y += o.vy / 30; }
-        if (world != null) moveWorld(t); if (stage != 0) moveStage(t);
+        if (world != null) moveWorld(t); if (stage != 0 && stage != 4) moveStage(t);
         int lx = ((k & 2) != 0 ? 1 : 0) - ((k & 1) != 0 ? 1 : 0), ly = ((k & 8) != 0 ? 1 : 0) - ((k & 4) != 0 ? 1 : 0);
         if (!blue) { x += lx * walk * dt; y += ly * walk * dt; }
         else {
@@ -85,8 +86,8 @@ public class Sim {
             boolean z = (k & 16) != 0;
             for (Ob o : obs) if (o.ring) { if (t >= o.from && Math.abs(x - o.x - 7) < 15 && Math.abs(y - o.y - 6) < 15) { dashUsed = false; } }
             if ((k & 15) != 0 && !z) armT = t;
-            boolean late = t - armT < .06f, hopUp = ground && lx == 0 && ly < 0;
-            if (z && !zHeld && !side && !dashUsed && dashN == 0 && (lx != 0 || ly != 0) && !late && !hopUp) { dashN = 8; dashX = lx; dashY = ly; dashUsed = true; dashesDone++; }
+            boolean late = t - armT < .06f, out = up && s == 0, hopUp = ground && out;
+            if (z && !zHeld && (!side || out) && !dashUsed && dashN == 0 && (lx != 0 || ly != 0) && !late && !hopUp) { dashN = 8; dashX = out ? 0 : lx; dashY = out ? -1 : ly; dashUsed = true; dashesDone++; }
             zHeld = z;
             float mv = s * walk * dt;
             if (dashN > 0) { dashN--; boolean go = dashN < 6; float q = dashX != 0 && dashY != 0 ? 13.6f : 14; mv = go ? dashX * q : 0; v = go ? -dashY * (dashX != 0 ? 10.7f : 12.4f) : 0; dashEnd = dashN == 0; }
@@ -127,7 +128,7 @@ public class Sim {
     void box(float w, float h) { bw = w; bh = h; bx = 320 - w / 2; by = 390 - h; x = w / 2; y = h / 2; }
 
     static final String[] NAMES = {"красное: ряды костей с дырками", "красное: бластеры с боков", "синее: прыжки в дырки", "синее: голубая+белая кость",
-            "синее вбок: гравитация вправо", "синее вверх: гравитация вверх", "платформы над костями", "красное: голубые/оранжевые лучи", "красное: встречные стены + бластеры", "ТВОЯ АТАКА, как в записи: 180", "то же медленнее, 138", "то же вверх ногами, 180", "ВСТУПЛЕНИЕ целиком, по записи", "ТРЕТЬЯ АТАКА, по записи", "ПЛАТФОРМЫ, по записи", "ПЛАТФОРМЫ В ЛЕСУ, по записи", "ПУШКИ ПО БОКАМ, по записи", "БАШНЯ, по записи"};
+            "синее вбок: гравитация вправо", "синее вверх: гравитация вверх", "платформы над костями", "красное: голубые/оранжевые лучи", "красное: встречные стены + бластеры", "ТВОЯ АТАКА, как в записи: 180", "то же медленнее, 138", "то же вверх ногами, 180", "ВСТУПЛЕНИЕ целиком, по записи", "ТРЕТЬЯ АТАКА, по записи", "ПЛАТФОРМЫ, по записи", "ПЛАТФОРМЫ В ЛЕСУ, по записи", "ПУШКИ ПО БОКАМ, по записи", "БАШНЯ, по записи", "БРОСКИ О СТЕНЫ, по записи"};
     static class Ev { float t; int grav; boolean blue; }
     List<Ev> evs = new ArrayList<>();
     void ev(float t, boolean b, int g) { Ev e = new Ev(); e.t = t; e.blue = b; e.grav = g; evs.add(e); }
@@ -144,6 +145,7 @@ public class Sim {
             case 15: high(r); break;
             case 16: stage(2, r); break;
             case 17: stage(3, r); break;
+            case 18: walls(r); break;
             case 0: box(165, 140);
                 for (int i = 0; i < 9; i++) { float g = 10 + r.nextInt(80); int d = r.nextBoolean() ? 1 : -1; float vx = 110 * d, st = d > 0 ? -10 - (1 + i) * 0.8f * 110 : 165 + (1 + i) * 0.8f * 110;
                     add(st, 0, 10, g, vx, 0, WH); add(st, g + 44, 10, 140, vx, 0, WH); } break;
@@ -199,6 +201,18 @@ public class Sim {
     int[][] world;
     void low(Random r) { box(362, 128); dur = 11.5f; blue = true; x = 177; y = 119; world = Maps.LOW; }
     void high(Random r) { box(362, 128); dur = 7f; blue = true; x = 177; y = 119; world = Maps.HIGH; dur = 14.5f; }
+    /** Броски о стену: направление случайное, время и размеры с записей. */
+    void walls(Random r) {
+        box(174, 172); blue = true; stage = 4; dur = .5f + 1.835f * 6 + .3f;
+        for (int i = 0; i < 6; i++) {
+            float S = .5f + 1.835f * i + (r.nextInt(3) - 1) / 30f, B = .5f + 1.835f * i + 1.33f; int g = r.nextInt(4);
+            ev(S, true, g);
+            float x0 = g == 3 ? 44 : g == 1 ? 8 : 0, x1 = g == 3 ? 168 : g == 1 ? 134 : 174, y0 = g == 0 ? 42 : g == 2 ? 4 : 0, y1 = g == 0 ? 166 : g == 2 ? 130 : 172;
+            // красная рамка в один экранный пиксель
+            if (g != 0) for (int q = 0; q < 4; q++) { Ob o = add(q == 1 ? x1 - .7f : x0, q == 3 ? y1 - .7f : y0, q < 2 ? .7f : x1 - x0, q < 2 ? y1 - y0 : .7f, 0, 0, 0xE02020); o.harmless = true; o.w = 86; o.line = q < 2 ? new float[]{.7f, y1 - y0} : new float[]{x1 - x0, .7f}; o.from = B - .97f; o.to = B; }
+            Ob b = add(x0, y0, x1 - x0, y1 - y0, 0, 0, WH); b.from = B; b.to = B + .24f; shots[i] = B;
+        }
+    }
     static boolean FIRE = true;
     int stage; float[] shots = new float[10];
     void stage(int k, Random r) {
@@ -246,7 +260,7 @@ public class Sim {
     /** bot=0 - стоять, 1 - бот */
     static int[] run(int a, long seed, boolean bot, float delay, float walkK, float gK, float fps) {
         Sim s = new Sim(); s.setup(a, new Random(seed)); s.walk *= walkK; s.gscale = gK > 0 ? gK : 1; if (gK < 0) s.jump *= -gK;
-        Brain b = keep != null ? keep : new Brain(); if (noScripts) b.memory.useScripts = false; b.adaptive = false; b.reset();
+        Brain b = keep != null ? keep : new Brain(); if (noScripts) b.memory.useScripts = false; b.adaptive = false; b.reset(); if (a == 18) b.launch.arm();
         TreeMap<Float, Integer> q = new TreeMap<>();
         int keys = 0, was = 0, last = 0; float downT = -9, upT = -9, lastLen = 9; boolean lost = false; int sent = 0; float free = 0, nextF = 0; long ns = 0; int nf = 0; Random jit = new Random(seed);
         for (int i = 0; i < s.dur * 60; i++) {

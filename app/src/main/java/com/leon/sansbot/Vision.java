@@ -86,7 +86,7 @@ final class Vision {
         s.w = box[2] - box[0] + 1; s.h = box[3] - box[1] + 1;
 
         findSoul(s, now);
-        if (s.hasSoul && s.blue && s.h > 140 && s.h < 172 && s.w < 100) {
+        if (s.hasSoul && s.blue && (s.h > 140 && s.h < 172 && s.w < 100 || s.h > 83 && s.h < 90 && s.w > 83 && s.w < 91)) {
             if (!kept) good = box;
             else if (good == null) good = lastBox;
             goodAt = now;
@@ -319,6 +319,8 @@ final class Vision {
         return best;
     }
 
+    private int slow, slowLook = -1;
+
     private void findSoul(Scene s, long now) {
         stamp++;
         Comp best = null;
@@ -354,7 +356,12 @@ final class Vision {
             // одно слипшееся пятно - и до конца боя бот не замечал ни одного переворота
             boolean whole = best.n >= 38 && best.n <= 54 && best.w() >= 7 && best.w() <= 9 && best.h() >= 7 && best.h() <= 9 && Math.abs(Math.abs(v) - Math.abs(h)) >= 5;
             // переворот засчитываем, когда его видно два кадра подряд: кость может закрыть полсердца
+            // сердце чуть смазано, но почти целое и упрямо смотрит в другую сторону - тоже верим, только дольше
+            if (look != grav && look == slowLook && best.n >= 34 && best.w() >= 7 && best.h() >= 7) slow++;
+            else slow = 0;
+            slowLook = look;
             if (look == grav) turned = -1;
+            else if (slow >= 4) { grav = look; turned = -1; slow = 0; }
             else if (grav < 0 && !whole && s.sx > 6 && s.sx < s.w - 7) grav = s.sy < 5 ? Scene.UP : s.sy > s.h - 6 ? Scene.DOWN : look;
             else if (grav < 0 || whole && look == turned) { grav = look; turned = -1; }
             else if (whole) turned = look;
