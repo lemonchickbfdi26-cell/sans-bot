@@ -13,13 +13,13 @@ public class Solve {
         float slip = Float.parseFloat(a[1]);
         if (w == 2) { guns(slip); return; }
         int[][] m = w == 0 ? Maps.LOW : Maps.HIGH;
-        int nu = w == 0 ? 32 : w == 3 ? 86 : 72, T = w == 0 ? 336 : w == 1 ? 450 : w == 2 ? 504 : 430, N = T + 40, S = NV * 2, RING = 20;
+        int nu = w == 0 || w == 6 ? 32 : w == 3 ? 86 : 72, T = w == 0 ? 336 : w == 1 ? 450 : w == 2 ? 504 : w == 6 ? Stage.HAIL_END : 430, N = T + 40, S = NV * 2, RING = 20;
         Runner[] run = {new Runner(), new Runner()};
         for (Runner r : run) { r.bones = new float[N][][]; r.plats = new float[N][][]; r.rings = new float[N][][]; r.ceil = new float[N]; r.zones = new float[N][][];
-            if (w >= 2) { r.xmax = Stage.width(w) - 4; r.lean = false; }
+            if (w >= 2) { r.xmax = Stage.width(w) - 4; r.lean = false; r.dashes = w != 6; }
             for (int t = 0; t < N; t++) if (w >= 2) r.see(t, Stage.world(w, t), Stage.height(w)); else r.see(t, Maps.world(m, Route.START - 2 * t), Maps.top(m, Route.START - 2 * t, 64)); }
         // пушки качаются по кругу: хватает одного круга с хвостиком
-        final int first = w == 2 ? Stage.PERIOD : 0, last = w == 2 ? first + Stage.PERIOD + 46 : T, wide = w >= 2 ? Stage.width(w) / 4 + 2 : NX;
+        final int first = w == 2 ? Stage.PERIOD : 0, last = w == 2 ? first + Stage.PERIOD + 46 : T, wide = w >= 2 ? Math.min(NX, Stage.width(w) / 4 + 2) : NX;
         Route out = new Route((last - first) / Route.TS + 1, nu, NX);
         float[][] V = new float[RING][NX * nu * S];
         float[] raw = new float[NX * nu * S];

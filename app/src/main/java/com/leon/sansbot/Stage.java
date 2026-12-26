@@ -8,11 +8,13 @@ import java.util.List;
  * Время тут - кадры игры. Предмет: {вид, x0, x1, верх, низ, скорость вбок, скорость вверх}, высота - над полом.
  */
 final class Stage {
-    static final int NONE = 0, GUNS = 2, TOWER = 3;
+    static final int NONE = 0, GUNS = 2, TOWER = 3, HAIL = 6;
+    /** Кости на потолке: пар всего девять, едут навстречу по две клетки за кадр, пара каждые 25 кадров. */
+    static final int PAIRS = 9, HAIL_END = 300;
     /** Место, где просто не стоит задерживаться: сюда бьют пушки. Последнее число - цена кадра. */
     static final int ZONE = 10;
     /** На телефоне игра в этих атаках идёт чуть медленнее тридцати кадров. */
-    float fps() { return kind == GUNS ? 29.2f : 28.5f; }
+    float fps() { return kind == HAIL ? 30.4f : kind == GUNS ? 29.2f : 28.5f; }
     static final int PERIOD = 126, TOWER_END = 425;
 
     /** Кадр первого выстрела и сколько кадров между выстрелами. Время у всех боёв одинаковое, а ряд каждый раз случайный. */
@@ -112,9 +114,9 @@ final class Stage {
         at = -99999;
     }
 
-    static int height(int kind) { return kind == GUNS ? 144 : 169; }
+    static int height(int kind) { return kind == GUNS ? 144 : kind == HAIL ? 64 : 169; }
 
-    static int width(int kind) { return kind == GUNS ? 87 : 95; }
+    static int width(int kind) { return kind == GUNS ? 87 : kind == HAIL ? 181 : 95; }
 
     private static float swing(float n) {
         float p = ((n % PERIOD) + PERIOD) % PERIOD;
@@ -132,6 +134,14 @@ final class Stage {
             float x = swing(n), v = swingV(n);
             r.add(new float[]{Comp.PLATFORM, x, x + 24, 144 - 25, 0, v, 0});
             r.add(new float[]{Comp.PLATFORM, 62 - x, 86 - x, 144 - 80, 0, -v, 0});
+        } else if (kind == HAIL) {
+            // короткие стоят на «полу» (он сверху) и едут влево, длинные свисают с другой стороны и едут вправо
+            for (int i = 0; i < PAIRS; i++) {
+                float x = 180 - 2 * n + 50 * i;
+                if (x < -9 || x > 200) continue;
+                r.add(new float[]{1, x, x + 4, 9, -9, -2, 0});
+                r.add(new float[]{1, 176 - x, 180 - x, 90, 11, 2, 0});
+            }
         } else if (kind == TOWER) {
             r.add(new float[]{1, -9, 109, 9, 0, 0, 0});
             // под самым потолком платформа уходит из рамки - без нужды туда не ездим
@@ -156,6 +166,7 @@ final class Stage {
 
     /** Узнать атаку по рамке и подвести часы по платформам. */
     void see(Scene s, long now) {
+        if (hail(s, now)) return;
         int k = !s.blue || s.grav != Scene.DOWN ? NONE : Math.abs(s.w - 87) < 3 && Math.abs(s.h - 144) < 3 ? GUNS : Math.abs(s.w - 95) < 3 && Math.abs(s.h - 169) < 3 ? TOWER : NONE;
         if (k == NONE) {
             if (now - at > (kind == GUNS ? 4000 : 1500)) kind = NONE;
@@ -207,13 +218,54 @@ final class Stage {
         }
     }
 
-    boolean on() { return kind != NONE && (kind != TOWER || n < TOWER_END) && (kind != GUNS || n < fire(SHOTS - 2)); }
+    /** На потолке бывают только короткие и длинные кости, и никаких платформ. */
+    private static boolean pairs(Scene s) {
+        int good = 0, bad = 0;
+        for (Comp c : s.comps) {
+            if (c.type == Comp.PLATFORM) return false;
+            if (c.type != Comp.WHITE || c.x0 < 2 || c.x1 > s.w - 3) continue;
+            if (c.w() >= 4 && c.w() <= 6 && (c.y0 <= 1 && c.y1 >= 6 && c.y1 <= 10 || c.y0 >= 8 && c.y0 <= 12 && c.y1 >= s.h - 3)) good++;
+            else bad++;
+        }
+        return good >= bad;
+    }
+
+    /** Кости на потолке: часы подводим по коротким. */
+    private boolean hail(Scene s, long now) {
+        if (!s.blue || s.grav != Scene.UP || Math.abs(s.w - 181) > 3 || Math.abs(s.h - 64) > 2 || !pairs(s)) {
+            // это другая атака: сердце просто мелькнуло вверх ногами
+            if (kind == HAIL && now - at > 250) kind = NONE;
+            return false;
+        }
+        float lead = 999, best = 99;
+        boolean fresh = kind != HAIL || now - at > 1500;
+        if (!fresh) n += (now - at) * fps() / 1000f;
+        for (Comp c : s.comps) {
+            if (c.type != Comp.WHITE || c.w() < 4 || c.w() > 6) continue;
+            boolean small = c.y0 <= 1 && c.y1 >= 6 && c.y1 <= 10, big = c.y0 >= 8 && c.y0 <= 12 && c.y1 >= s.h - 3;
+            if (!small && !big || c.x0 < 2 || c.x1 > s.w - 3) continue;
+            float x = small ? c.x0 : 176 - c.x0;
+            lead = Math.min(lead, x);
+            float d = (180 - x) / 2 - n;
+            d -= 25 * Math.round(d / 25);
+            if (Math.abs(d) < Math.abs(best)) best = d;
+        }
+        if (fresh) {
+            if (lead > 180) return false;
+            kind = HAIL;
+            n = (180 - lead) / 2;
+        } else if (best < 99) n += best * (Math.abs(best) > 3 ? 1 : .4f);
+        at = now;
+        return true;
+    }
+
+    boolean on() { return kind != NONE && (kind != HAIL || n < HAIL_END - 12) && (kind != TOWER || n < TOWER_END) && (kind != GUNS || n < fire(SHOTS - 2)); }
 
     /** То, чего нет на карте: огоньки и всё, что приедет после записанного куска. */
     List<float[]> extra(Scene s) {
         List<float[]> r = new ArrayList<>();
         // у пушек на карте есть всё: платформы и лучи
-        if (kind == GUNS) return r;
+        if (kind == GUNS || kind == HAIL) return r;
         List<float[]> w = world(kind, n);
         for (Comp c : s.comps) {
             if (kind == TOWER && c.type != Comp.PLATFORM && c.y0 > s.h - 16) continue; // шипы на полу уже есть на карте

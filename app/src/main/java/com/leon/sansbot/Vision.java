@@ -86,7 +86,7 @@ final class Vision {
         s.w = box[2] - box[0] + 1; s.h = box[3] - box[1] + 1;
 
         findSoul(s, now);
-        if (s.hasSoul && s.blue && (s.h > 140 && s.h < 172 && s.w < 100 || s.h > 83 && s.h < 90 && s.w > 83 && s.w < 91)) {
+        if (s.hasSoul && s.blue && (s.h > 140 && s.h < 172 && s.w < 100 || s.h > 83 && s.h < 90 && s.w > 83 && s.w < 91) || s.hasSoul && !s.blue && s.w > 131 && s.w < 139 && s.h > 61 && s.h < 67) {
             if (!kept) good = box;
             else if (good == null) good = lastBox;
             goodAt = now;

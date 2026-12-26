@@ -54,6 +54,12 @@ final class Planner {
         raw = s0;
         hop = 0;
         if (s.blue && s0.grav == Scene.DOWN && route != null && (s0.platforms || stage != null)) return run(s0, vUp, held, dashOk, pending, prevKeys);
+        if (s.blue && stage != null && stage.kind == Stage.HAIL && route != null) {
+            // пол сверху: играем в перевёрнутой картинке и переворачиваем кнопки обратно
+            int[] pc = new int[pending.length];
+            for (int i = 0; i < pc.length; i++) pc[i] = toCanon(pending[i], s0.grav);
+            return fromCanon(run(s, vUp, toCanon(held, s0.grav), false, pc, toCanon(prevKeys, s0.grav)), s0.grav);
+        }
         paint(s);
         if (!s.blue) return red(s, held, pending);
         int[] pc = new int[pending.length];
@@ -99,6 +105,7 @@ final class Planner {
         runner.set(a.x, h - a.y, a.v, a.ground, a.dashUsed);
         runner.xmax = stage == null ? 177 : s.w - 4;
         runner.lean = stage == null;
+        runner.dashes = stage == null || stage.kind != Stage.HAIL;
         float from = stage == null ? off - 60 * lat : Route.START - 2 * (stage.n + lat * stage.fps());
         int act = runner.choose(route, from, 2, (held & 3) != 0 || recent, held);
         danger = runner.best;

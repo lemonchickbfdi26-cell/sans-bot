@@ -33,7 +33,7 @@ final class Brain {
     Brain() {
         // таблицы большие, распаковываем заранее и не в главном потоке
         new Thread(() -> {
-            for (int i = 0; i < 6; i++) Route.get(i);
+            for (int i = 0; i < 7; i++) Route.get(i);
         }).start();
     }
 
@@ -44,6 +44,7 @@ final class Brain {
         logN = 0;
         giantAt = platAt = releasedAt = -9999;
         launch.reset();
+        cross.reset();
         stage.reset();
         cocked = 0;
         maps.reset();
@@ -131,6 +132,7 @@ final class Brain {
         stage.see(s, now);
         boolean staged = stage.on() && stage.route() != null;
         if (staged && stage.kind == Stage.TOWER) launch.arm();
+        cross.see(s, now);
         planner.stage = staged ? stage : null;
         planner.mapped = maps.known();
         planner.route = staged ? stage.route() : maps.known() ? Route.get(maps.which()) : null;
@@ -215,7 +217,7 @@ final class Brain {
         // рывок нужен только на платформах; среди костей он уносит из безопасного центра
         boolean plat = false;
         for (Comp c : s.comps) plat |= c.type == Comp.PLATFORM;
-        boolean dashOk = dashEnabled && (plat || s.platforms || stage.on()) && s.blue && now - lastDash > 420;
+        boolean dashOk = dashEnabled && (plat || s.platforms || stage.on() && stage.kind != Stage.HAIL) && s.blue && now - lastDash > 420;
         Scene k0 = s;
         if (plat && s.blue && s.grav == Scene.DOWN) {
             if (planner.stands(k0) && now - lastDash > 420) spent = false;
@@ -241,7 +243,17 @@ final class Brain {
         planner.noJump = now < jumpAgain ? (int) Math.ceil((jumpAgain - now) / 33.4) : 0;
         planner.recent = now - releasedAt < GAP - 15;
         long t0 = System.nanoTime();
-        int keys = planner.plan(s, vUp, held & 15, latency, dashOk, pending, before);
+        int keys;
+        if (cross.on() && !s.blue) {
+            float px = s.sx, py = s.sy, one = ph.walk * latMs / 33.3f / steps;
+            for (int p : pending) {
+                px = Math.max(3, Math.min(s.w - 4, px + (((p & Planner.R) != 0 ? 1 : 0) - ((p & Planner.L) != 0 ? 1 : 0)) * one));
+                py = Math.max(3, Math.min(s.h - 4, py + (((p & Planner.D) != 0 ? 1 : 0) - ((p & Planner.U) != 0 ? 1 : 0)) * one));
+            }
+            keys = cross.plan(s, px, py, latMs, held, now);
+            planner.hop = 0;
+            planner.danger = cross.danger;
+        } else keys = planner.plan(s, vUp, held & 15, latency, dashOk, pending, before);
         float spentMs = (System.nanoTime() - t0) / 1e6f;
         if (adaptive) planner.quality = spentMs > 28 ? Math.max(.05f, planner.quality * Math.max(.4f, 24 / spentMs)) : Math.min(1, planner.quality * (spentMs < 14 ? 1.15f : 1));
         // угроз нет - и прыгать незачем: в прыжке любая голубая кость бьёт
@@ -296,7 +308,7 @@ final class Brain {
             fit.press(now, tap);
             jumpAgain = now + 330;
         }
-        status = (stage.on() ? stage.kind == Stage.GUNS ? "пушки! " : "башня! " : maps.known() ? "по карте! " : memory.knows() ? "помню! " : "") + (s.blue ? "синее " + "↓←↑→".charAt(s.grav) : "красное") + "  угроз: " + s.comps.size()
+        status = (stage.on() ? stage.kind == Stage.GUNS ? "пушки! " : stage.kind == Stage.HAIL ? "потолок! " : "башня! " : cross.on() ? "столбы! " : maps.known() ? "по карте! " : memory.knows() ? "помню! " : "") + (s.blue ? "синее " + "↓←↑→".charAt(s.grav) : "красное") + "  угроз: " + s.comps.size()
                 + (s.beams.isEmpty() ? "" : " +луч " + s.beams.size()) + (planner.danger > 60 ? "  !!!" : "");
         return keys;
     }
@@ -333,6 +345,7 @@ final class Brain {
 
     final Stage stage = new Stage();
     final Launch launch = new Launch();
+    final Cross cross = new Cross();
     /** Подстраиваться под скорость телефона (в симуляторе выключено, чтобы прогоны повторялись). */
     boolean adaptive = true;
 

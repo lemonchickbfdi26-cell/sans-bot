@@ -33,7 +33,7 @@ public class Sim {
     Frame render(float t) {
         Arrays.fill(px, (byte) 0);
         float bx0 = bx, by0 = by;
-        if (stage == 2 || stage == 4) for (float f : shots) if (t > f && t < f + .2f) { int q = (int) (t * 30); bx += q % 2 * 14 - 7; by += (q / 2 % 2) * 12 - 6; }
+        if (stage == 2 || stage == 4 || stage == 5) for (float f : shots) if (t > f && t < f + .2f) { int q = (int) (t * 30); bx += q % 2 * 14 - 7; by += (q / 2 % 2) * 12 - 6; }
         for (int i = 0; i < 4; i++) rect(33 + i * 155, 432, 143 + i * 155, 434, 0xF28334);
         rect(280, 105, 340, 180, 0xDB232B);
         rect(bx - 5, by - 5, bx + bw + 5, by + bh + 5, WH);
@@ -128,7 +128,7 @@ public class Sim {
     void box(float w, float h) { bw = w; bh = h; bx = 320 - w / 2; by = 390 - h; x = w / 2; y = h / 2; }
 
     static final String[] NAMES = {"красное: ряды костей с дырками", "красное: бластеры с боков", "синее: прыжки в дырки", "синее: голубая+белая кость",
-            "синее вбок: гравитация вправо", "синее вверх: гравитация вверх", "платформы над костями", "красное: голубые/оранжевые лучи", "красное: встречные стены + бластеры", "ТВОЯ АТАКА, как в записи: 180", "то же медленнее, 138", "то же вверх ногами, 180", "ВСТУПЛЕНИЕ целиком, по записи", "ТРЕТЬЯ АТАКА, по записи", "ПЛАТФОРМЫ, по записи", "ПЛАТФОРМЫ В ЛЕСУ, по записи", "ПУШКИ ПО БОКАМ, по записи", "БАШНЯ, по записи", "БРОСКИ О СТЕНЫ, по записи"};
+            "синее вбок: гравитация вправо", "синее вверх: гравитация вверх", "платформы над костями", "красное: голубые/оранжевые лучи", "красное: встречные стены + бластеры", "ТВОЯ АТАКА, как в записи: 180", "то же медленнее, 138", "то же вверх ногами, 180", "ВСТУПЛЕНИЕ целиком, по записи", "ТРЕТЬЯ АТАКА, по записи", "ПЛАТФОРМЫ, по записи", "ПЛАТФОРМЫ В ЛЕСУ, по записи", "ПУШКИ ПО БОКАМ, по записи", "БАШНЯ, по записи", "БРОСКИ О СТЕНЫ, по записи", "КОСТИ НА ПОТОЛКЕ, по записи", "СТОЛБЫ И ПУШКА, по записи"};
     static class Ev { float t; int grav; boolean blue; }
     List<Ev> evs = new ArrayList<>();
     void ev(float t, boolean b, int g) { Ev e = new Ev(); e.t = t; e.blue = b; e.grav = g; evs.add(e); }
@@ -146,6 +146,8 @@ public class Sim {
             case 16: stage(2, r); break;
             case 17: stage(3, r); break;
             case 18: walls(r); break;
+            case 19: box(362, 128); blue = true; grav = 2; x = 177; y = 95; stage = 6; dur = 9.8f; break;
+            case 20: box(270, 128); x = 131; y = 61; stage = 5; dur = 1.38f + 1.145f * 7 + .5f; break;
             case 0: box(165, 140);
                 for (int i = 0; i < 9; i++) { float g = 10 + r.nextInt(80); int d = r.nextBoolean() ? 1 : -1; float vx = 110 * d, st = d > 0 ? -10 - (1 + i) * 0.8f * 110 : 165 + (1 + i) * 0.8f * 110;
                     add(st, 0, 10, g, vx, 0, WH); add(st, g + 44, 10, 140, vx, 0, WH); } break;
@@ -213,6 +215,15 @@ public class Sim {
             Ob b = add(x0, y0, x1 - x0, y1 - y0, 0, 0, WH); b.from = B; b.to = B + .24f; shots[i] = B;
         }
     }
+    /** Столбы костей и пушка сверху: целится в дорожку, где сердце стояло, когда она появилась. */
+    float[] aims = new float[9];
+    void pillars(float t) {
+        for (int c = 0; c < 2; c++) for (int i = -2; i < 4; i++) { float yy = (c == 0 ? 10 - ((45.2f * t) % 36) : 12 + ((45.2f * t) % 36)) + i * 36; Ob o = add(c == 0 ? 76 : 186, yy * 2, 10, 24, 0, 0, WH); o.wld = true; }
+        for (int i = 0; i < 8; i++) { float f = 1.38f + 1.145f * i; shots[i] = f;
+            if (aims[i] == 0 && t >= f - 1.05f) { aims[i] = LANES ? x < 80 ? 19 : x > 192 ? 116 : 68 : 68; float c = aims[i] * 2;
+                blaster(f - 1.05f, 1.05f, .33f, c - 61, -220, 122, 166, 0, -160, c - 42, 0, 84, 128); } }
+    }
+    static boolean LANES = true;
     static boolean FIRE = true;
     int stage; float[] shots = new float[10];
     void stage(int k, Random r) {
@@ -225,6 +236,8 @@ public class Sim {
     }
     void moveStage(float t) {
         obs.removeIf(o -> o.wld);
+        if (stage == 5) { pillars(t); return; }
+        if (stage == 6) { for (float[] i : Stage.world(6, 4 + t * 30)) { float a = Math.max(0, 64 - i[3]), b = Math.min(64, 64 - i[4]); Ob o = add(i[1] * 2, bh - b * 2, 10, (b - a) * 2, 0, 0, WH); o.wld = true; } return; }
         for (float[] i : Stage.world(stage, 24 * (stage == 2 ? 1 : 0) + 18 * (stage == 3 ? 1 : 0) + t * 30)) {
             if (i[0] == Stage.ZONE) continue;
             Ob o = add(i[1] * 2, bh - i[3] * 2, (i[2] - i[1] + 1) * 2, Math.max(2, (i[3] - i[4]) * 2), i[5] * 60, 0, WH); o.wld = true; o.plat = i[0] == 4; o.rise = i[6] * 2; o.y0 = o.y;

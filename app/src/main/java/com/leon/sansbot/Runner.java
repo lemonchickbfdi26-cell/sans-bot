@@ -18,6 +18,8 @@ final class Runner {
     /** Правый край и нужно ли держаться правее: на едущих картах слева платформы кончаются. */
     float xmax = 177;
     boolean lean = true;
+    /** Можно ли делать рывки. */
+    boolean dashes = true;
 
     float[][][] zones = new float[SPAN][][], bones = new float[SPAN][][], plats = new float[SPAN][][], rings = new float[SPAN][][];
     float[] ceil = new float[SPAN];
@@ -118,7 +120,7 @@ final class Runner {
             for (int e = 0; e < n; e++) step(t + s + e, dx, true, 0, 0, false);
             return s + n;
         }
-        if (used) return 0;
+        if (used || !dashes) return 0;
         int d = (a - D0) % 5, pre = side ? PRE : 1, post = post(a), dx = d == 0 || d == 2 ? 1 : d == 1 || d == 3 ? -1 : 0;
         // с пола «вверх + Z» игра понимает как обычный прыжок
         if (d == 4 && ground) return 0;
