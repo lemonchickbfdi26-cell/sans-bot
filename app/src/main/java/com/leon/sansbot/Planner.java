@@ -76,8 +76,8 @@ final class Planner {
             c.x1 = Math.round(i[2]);
             c.y0 = s.h - (int) i[3];
             c.y1 = s.h - 1 - (int) i[4];
-            c.vx = stage == null ? -60 : i[5] * Stage.FPS;
-            c.vy = stage == null ? 0 : -i[6] * Stage.FPS;
+            c.vx = stage == null ? -60 : i[5] * stage.fps();
+            c.vy = stage == null ? 0 : -i[6] * stage.fps();
             if (c.type == Comp.PLATFORM) plats.add(c);
             if (c.type == Maps.RING) rings.add(c);
         }
@@ -86,14 +86,10 @@ final class Planner {
         if (stage != null) {
             List<float[]> more = stage.extra(s);
             for (int k = 0; k < Runner.SPAN; k++) {
-                float dt = lat * Stage.FPS + k;
+                float dt = lat * stage.fps() + k;
                 List<float[]> z = Stage.world(stage.kind, stage.n + dt);
                 for (float[] i : more) z.add(new float[]{i[0], i[1] + i[5] * dt, i[2] + i[5] * dt, i[3] + i[6] * dt, i[4] + i[6] * dt, i[5], i[6]});
-                if (stage.kind == Stage.GUNS) for (float[] b : s.beams) {
-                    // пушку видно почти за секунду до выстрела; луч тоньше самой пушки
-                    float t = lat + k * Physics.DT;
-                    if (b[2] != 0 && t > b[5] && t < b[5] + 1.1f) z.add(new float[]{1, -9, 99, s.h - b[1] + 16, s.h - b[1] - 16, 0, 0});
-                }
+                if (stage.kind == Stage.GUNS) Stage.beams(z, stage.n + dt, stage.rows);
                 runner.see(k, z, s.h);
             }
         } else for (int k = 0; k < Runner.SPAN; k++) {
@@ -103,7 +99,7 @@ final class Planner {
         runner.set(a.x, h - a.y, a.v, a.ground, a.dashUsed);
         runner.xmax = stage == null ? 177 : s.w - 4;
         runner.lean = stage == null;
-        float from = stage == null ? off - 60 * lat : Route.START - 2 * ((stage.kind == Stage.GUNS ? (stage.n % Stage.PERIOD + Stage.PERIOD) % Stage.PERIOD : stage.n) + lat * Stage.FPS);
+        float from = stage == null ? off - 60 * lat : Route.START - 2 * (stage.n + lat * stage.fps());
         int act = runner.choose(route, from, 2, (held & 3) != 0 || recent, held);
         danger = runner.best;
         int k = Runner.keys(act);

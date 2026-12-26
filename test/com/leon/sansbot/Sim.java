@@ -32,6 +32,8 @@ public class Sim {
 
     Frame render(float t) {
         Arrays.fill(px, (byte) 0);
+        float bx0 = bx, by0 = by;
+        if (stage == 2) for (float f : shots) if (t > f && t < f + .2f) { int q = (int) (t * 30); bx += q % 2 * 14 - 7; by += (q / 2 % 2) * 12 - 6; }
         for (int i = 0; i < 4; i++) rect(33 + i * 155, 432, 143 + i * 155, 434, 0xF28334);
         rect(280, 105, 340, 180, 0xDB232B);
         rect(bx - 5, by - 5, bx + bw + 5, by + bh + 5, WH);
@@ -59,6 +61,7 @@ public class Sim {
         for (int q = 0; q < 60; q++) { float an = q * 6.2832f / 60, ox = bx + x + 25 * (float) Math.cos(an), oy = by + y + 25 * (float) Math.sin(an); rect(ox, oy, ox + 1.4f, oy + 1.4f, blue ? 0x70C8FF : 0xF0D0D0); }
         if (t - hitT < 1.2f) { rect(bx + bw / 2, by + bh - 4, bx + bw / 2 + 18, by + bh + 30, 0xF070F0); }
         for (Ob o : obs) if (o.over && t >= o.from && t < o.to) clip(o);
+        bx = bx0; by = by0;
         Frame f = new Frame();
         f.data = px.clone(); f.w = W; f.h = H; f.rowStride = W * 4; f.pixelStride = 4;
         return f;
@@ -197,12 +200,14 @@ public class Sim {
     void low(Random r) { box(362, 128); dur = 11.5f; blue = true; x = 177; y = 119; world = Maps.LOW; }
     void high(Random r) { box(362, 128); dur = 7f; blue = true; x = 177; y = 119; world = Maps.HIGH; dur = 14.5f; }
     static boolean FIRE = true;
-    int stage;
+    int stage; float[] shots = new float[10];
     void stage(int k, Random r) {
         stage = k; box(k == 2 ? 174 : 190, k == 2 ? 288 : 338); blue = true; y = k == 2 ? 280 : 268; dur = k == 2 ? 11 : 12.5f;
-        if (k == 2) { int[] n = {29, 59, 100, 128, 160, 190, 228, 258}, row = {5, 5, 121, 58, 5, 121, 58, 121};
-            for (int i = 0; i < n.length; i++) { float f = n[i] / 30f, c = row[i] * 2; boolean l = i % 2 == 0;
-                blaster(Math.max(.1f, f - .9f), Math.min(f - .1f, .9f), .4f, l ? -180 : 222, c - 60, 130, 124, l ? -160 : 160, 0, 0, c - 30, 173, 60); } }
+        if (k == 2) {
+            // ряд случайный, кроме первого; время выстрелов и толщина луча - с записей
+            dur = 12f;
+            for (int i = 0; i < 10; i++) { float f = (Stage.fire(i) - 24) / 30; int q = i == 0 ? 0 : r.nextInt(3); float c = 2 * (143.5f - Stage.ROW[q]); boolean l = r.nextBoolean();
+                blaster(Math.max(.1f, f - .93f), Math.min(f - .1f, .93f), .3f, l ? -210 : 220, c - 61, 164, 122, l ? -160 : 160, 0, 0, c - 42, 173, 84); shots[i] = f; } }
     }
     void moveStage(float t) {
         obs.removeIf(o -> o.wld);

@@ -33,7 +33,7 @@ final class Brain {
     Brain() {
         // таблицы большие, распаковываем заранее и не в главном потоке
         new Thread(() -> {
-            for (int i = 0; i < 4; i++) Route.get(i);
+            for (int i = 0; i < 6; i++) Route.get(i);
         }).start();
     }
 
@@ -65,7 +65,7 @@ final class Brain {
         Scene s = vision.look(f, now);
         scene = s;
         boolean guess = false;
-        if (s.hasBox && !s.hasSoul && now - lastSoul < 450 && lastSoul > 0) guess = recall(s, now);
+        if (s.hasBox && !s.hasSoul && now - lastSoul < (stage.on() ? 700 : 450) && lastSoul > 0) guess = recall(s, now);
         if (!s.hasBox || !s.hasSoul) {
             if (now - lastSoul > 400) {
                 tracker.reset();
@@ -106,7 +106,7 @@ final class Brain {
         lessons.exact = memory.scripted() || maps.known() || stage.on();
         if (s.blue) planner.calm = true;
         if (s.platforms) platAt = now;
-        else if (maps.known() && s.blue && s.grav == Scene.DOWN && s.w > 170 && s.w < 190 && now - platAt < 1500) {
+        else if (maps.known() && s.blue && s.grav == Scene.DOWN && s.w > 170 && s.w < 190 && now - platAt < (maps.tail() ? 5000 : 1500)) {
             // платформа на миг пропала из виду, а мир едет дальше: карту не бросаем
             s.platforms = true;
         }
@@ -120,16 +120,18 @@ final class Brain {
         for (Comp c : s.comps)
             if (c.type != Comp.PLATFORM && c.known && c.hn >= 5 && Math.abs(c.vx) + Math.abs(c.vy) > 12) lastHazard = now;
         if (!s.beams.isEmpty() || s.blue) lastHazard = now;
+        // лес и последняя кость едут с разной скоростью, на глаз её тут не измерить
+        if (maps.tail()) s.scroll = -60;
         if (s.platforms && s.scroll != 0) planner.ahead = maps.beyond(s, now);
         else {
             maps.reset();
             planner.ahead = new java.util.ArrayList<>();
         }
         stage.see(s, now);
-        boolean staged = stage.on() && Route.get(stage.kind) != null;
+        boolean staged = stage.on() && stage.route() != null;
         planner.stage = staged ? stage : null;
         planner.mapped = maps.known();
-        planner.route = staged ? Route.get(stage.kind) : maps.known() ? Route.get(maps.which()) : null;
+        planner.route = staged ? stage.route() : maps.known() ? Route.get(maps.which()) : null;
         planner.off = maps.off();
         planner.world = maps.which() == 0 ? Maps.LOW : Maps.HIGH;
         // широкая рамка без движения = меню, выбирает человек

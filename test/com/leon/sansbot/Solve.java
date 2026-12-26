@@ -11,6 +11,7 @@ public class Solve {
     public static void main(String[] a) throws Exception {
         int w = Integer.parseInt(a[0]);
         float slip = Float.parseFloat(a[1]);
+        if (w == 2) { guns(slip); return; }
         int[][] m = w == 0 ? Maps.LOW : Maps.HIGH;
         int nu = w == 0 ? 32 : w == 3 ? 86 : 72, T = w == 0 ? 336 : w == 1 ? 450 : w == 2 ? 504 : 430, N = T + 40, S = NV * 2, RING = 20;
         Runner[] run = {new Runner(), new Runner()};
@@ -19,7 +20,7 @@ public class Solve {
             for (int t = 0; t < N; t++) if (w >= 2) r.see(t, Stage.world(w, t), Stage.height(w)); else r.see(t, Maps.world(m, Route.START - 2 * t), Maps.top(m, Route.START - 2 * t, 64)); }
         // пушки качаются по кругу: хватает одного круга с хвостиком
         final int first = w == 2 ? Stage.PERIOD : 0, last = w == 2 ? first + Stage.PERIOD + 46 : T, wide = w >= 2 ? Stage.width(w) / 4 + 2 : NX;
-        Route out = new Route((last - first) / Route.TS + 1, nu);
+        Route out = new Route((last - first) / Route.TS + 1, nu, NX);
         float[][] V = new float[RING][NX * nu * S];
         float[] raw = new float[NX * nu * S];
         int sx = nu * S;
@@ -44,6 +45,58 @@ public class Solve {
         File f = new File("app/src/main/resources/com/leon/sansbot/route" + w + ".gz"); f.getParentFile().mkdirs();
         try (DataOutputStream d = new DataOutputStream(new GZIPOutputStream(new FileOutputStream(f)))) { d.writeInt(out.layers); d.writeInt(nu); d.write(out.v); }
         System.out.println(f + " " + f.length());
+    }
+
+    /** Пушки: ряд следующего выстрела известен, а что дальше - случай, поэтому после выстрела берём среднее по трём рядам. */
+    static void guns(float slip) throws Exception {
+        final int w = 2, nu = 72, nx = Stage.width(w) / 4 + 2, T = Math.round(Stage.fire(Stage.SHOTS - 2)) + 30, N = T + 40, S = NV * 2, RING = 20, sx = nu * S;
+        Runner[][] run = new Runner[3][2];
+        for (int row = 0; row < 3; row++) for (int h = 0; h < 2; h++) {
+            Runner r = run[row][h] = new Runner(); r.bones = new float[N][][]; r.plats = new float[N][][]; r.rings = new float[N][][]; r.ceil = new float[N]; r.zones = new float[N][][];
+            r.xmax = Stage.width(w) - 4; r.lean = false;
+        }
+        Route[] out = new Route[3];
+        for (int i = 0; i < 3; i++) out[i] = new Route(T / Route.TS + 1, nu, nx);
+        float[][][] V = new float[4][RING][NX * sx];
+        float[] raw = new float[NX * sx];
+        int[] un = new int[Stage.SHOTS];
+        int was = -1;
+        for (int t = T; t >= 0; t--) {
+            final int tt = t, sh = Stage.shot(t);
+            if (sh != was) {
+                // мир заново: ближайший выстрел известен, остальные нет
+                was = sh;
+                for (int row = 0; row < 3; row++) for (Runner r : run[row]) for (int q = 0; q < N; q++) {
+                    Arrays.fill(un, -1); if (sh < un.length) un[sh] = row;
+                    List<float[]> z = Stage.world(w, q); Stage.beams(z, q, un); r.see(q, z, Stage.height(w));
+                }
+            }
+            for (int row = 0; row < 3; row++) {
+                final int ro = row;
+                float[][] next = new float[RING][];
+                for (int n = 1; n < RING; n++) next[(t + n) % RING] = Stage.shot(t + n) == sh ? V[row][(t + n) % RING] : V[3][(t + n) % RING];
+                float[] cur = V[row][t % RING];
+                Thread[] th = new Thread[2];
+                for (int q = 0; q < 2; q++) { final int h = q; th[q] = new Thread(() -> layer(run[ro][h], next, cur, tt, T, nu, h, nx)); th[q].start(); }
+                for (Thread z : th) z.join();
+                System.arraycopy(cur, 0, raw, 0, cur.length);
+                for (int xi = 0; xi < nx; xi++) for (int ui = 0; ui < nu; ui++) for (int q = 0; q < S; q++) {
+                    int b = xi * sx + ui * S + q; float w0 = raw[b]; boolean g = q >= GR * 2;
+                    for (int d = 1; d <= 2; d++) { if (xi >= d) w0 = Math.max(w0, raw[b - d * sx]); if (xi + d < nx) w0 = Math.max(w0, raw[b + d * sx]); }
+                    if (!g && ui > 0) w0 = Math.max(w0, raw[b - S]);
+                    if (!g && ui < nu - 1) w0 = Math.max(w0, raw[b + S]);
+                    cur[b] = raw[b] * (1 - slip) + w0 * slip;
+                }
+                if (t % Route.TS == 0) for (int i = 0; i < nx * sx; i++) out[row].v[t / Route.TS * nx * sx + i] = (byte) Math.min(255, Math.round(cur[i] / Route.UNIT));
+            }
+            for (int i = 0; i < nx * sx; i++) V[3][t % RING][i] = (V[0][t % RING][i] + V[1][t % RING][i] + V[2][t % RING][i]) / 3;
+            if (t % 34 == 0) System.out.printf("t%d пол: верх %.0f середина %.0f низ %.0f%n", t, V[0][t % RING][(10 * nu + 2) * S + GR * 2], V[1][t % RING][(10 * nu + 2) * S + GR * 2], V[2][t % RING][(10 * nu + 2) * S + GR * 2]);
+        }
+        for (int row = 0; row < 3; row++) {
+            File f = new File("app/src/main/resources/com/leon/sansbot/route" + new int[]{2, 4, 5}[row] + ".gz");
+            try (DataOutputStream d = new DataOutputStream(new GZIPOutputStream(new FileOutputStream(f)))) { d.writeInt(-out[row].layers); d.writeInt(nu); d.writeInt(nx); d.write(out[row].v); }
+            System.out.println(f + " " + f.length());
+        }
     }
 
     static float look(float[] V, int nu, Runner r) {

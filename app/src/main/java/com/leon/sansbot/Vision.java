@@ -13,6 +13,11 @@ final class Vision {
     private int stamp;
     private int[] lastBox;
     private int lastBoxAge;
+    /** Последняя высокая узкая рамка, в которой точно было сердце. */
+    private int[] good;
+    private long goodAt;
+    /** В рамке, которую нашёл findBox, есть сердце. */
+    private boolean boxSoul;
     private int grav = -1, turned = -1;
     private long restSince = -1;
 
@@ -49,10 +54,25 @@ final class Vision {
         }
         // рамка та же, что и была? Линию могут закрывать цифры урона, обводка сердца, лучи - это не страшно
         // lastBox остаётся такой, какой её нашли целиком: сдвиг от тряски не копится
-        int[] box = lastBox == null ? null : same(lastBox);
+        int[] box = lastBox == null ? null : same(lastBox, 3);
         boolean kept = box != null;
+        if (!kept && good != null && now - goodAt < 2500) {
+            // высокая рамка с пушками: выстрел трясёт экран, а в узоре на морде легко увидеть «рамку»
+            box = same(good, 8);
+            if (box != null) lastBox = good;
+            kept = box != null;
+        }
         if (box == null) box = findBox(0);
-        if (box == null) box = findBox(14);
+        if (box == null || !boxSoul) {
+            // линию рамки перечеркнула цифра урона - ищем ещё раз, прощая дырки
+            int[] b = findBox(14);
+            if (b != null && (box == null || boxSoul)) box = b;
+            else boxSoul = false;
+        }
+        if (!kept && !boxSoul && good != null && now - goodAt < 2500) {
+            box = lastBox = good;
+            kept = true;
+        }
         if (box == null && lastBox != null && lastBoxAge < 12) {
             box = lastBox;
             lastBoxAge++;
@@ -66,6 +86,11 @@ final class Vision {
         s.w = box[2] - box[0] + 1; s.h = box[3] - box[1] + 1;
 
         findSoul(s, now);
+        if (s.hasSoul && s.blue && s.h > 140 && s.h < 172 && s.w < 100) {
+            if (!kept) good = box;
+            else if (good == null) good = lastBox;
+            goodAt = now;
+        } else if (s.hasSoul) good = null;
         if (s.hasSoul) eraseRing(f, s, cs);
         readHp(f, s, cs);
         if (s.blue && (s.w > 170 && s.w < 190 || s.h > 130) && cs > 2.2f) thin(f, s, cs, gx1);
@@ -160,7 +185,6 @@ final class Vision {
             boolean line = c.type == Comp.WHITE && c.h() <= 2;
             // в башне колец нет: мелкое белое там - огоньки, и они ранят
             if (small && s.h > 130 && s.w < 130) continue;
-            if (small && c.w() >= 6 && c.h() >= 5) s.rings.add(c);
             if (small || line || c.type == Comp.CYAN) s.comps.remove(i);
         }
     }
@@ -218,11 +242,11 @@ final class Vision {
     private static final int[] DX = {1, -1, 0, 0, 1, 1, -1, -1}, DY = {0, 0, 1, -1, 1, -1, 1, -1};
 
     /** Ищет прежнюю рамку, чуть сдвинутую тряской экрана. Каждая сторона должна быть видна хотя бы наполовину. */
-    private int[] same(int[] b) {
+    private int[] same(int[] b, int m0) {
         int[] best = null;
         float top = 0;
-        for (int dy = -3; dy <= 3; dy++)
-            for (int dx = -3; dx <= 3; dx++) {
+        for (int dy = -m0; dy <= m0; dy++)
+            for (int dx = -m0; dx <= m0; dx++) {
                 int x0 = b[0] + dx - 2, x1 = b[2] + dx + 2, y0 = b[1] + dy - 2, y1 = b[3] + dy + 2;
                 if (x0 < 0 || y0 < 0 || x1 >= gw || y1 >= gh) continue;
                 float t = line(x0, x1, y0, true), d = line(x0, x1, y1, true), l = line(y0, y1, x0, false), r = line(y0, y1, x1, false);
@@ -260,6 +284,7 @@ final class Vision {
             }
         }
         int[] best = null;
+        boxSoul = false;
         int bestScore = -1;
         for (int i = 0; i < runs.size(); i++) {
             int[] a = runs.get(i);
@@ -286,6 +311,7 @@ final class Vision {
                 int score = (soul >= 12 ? 1000000 : 0) + (bx - ax) * (by - ay);
                 if (score > bestScore) {
                     bestScore = score;
+                    boxSoul = soul >= 12;
                     best = new int[]{ax + 3, ay + 3, bx - 3, by - 3};
                 }
             }
