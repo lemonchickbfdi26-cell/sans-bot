@@ -68,6 +68,7 @@ final class Vision {
         findSoul(s, now);
         if (s.hasSoul) eraseRing(f, s, cs);
         readHp(f, s, cs);
+        if (s.blue && s.w > 170 && s.w < 190 && cs > 2.2f) thin(f, s, cs, gx1);
         stamp++;
         for (int y = s.by; y < s.by + s.h; y++)
             for (int x = s.bx; x < s.bx + s.w; x++) {
@@ -99,6 +100,21 @@ final class Vision {
         if (s.platforms && s.blue && s.grav == Scene.DOWN) sortRings(s);
         findBlasters(s, now);
         return s;
+    }
+
+    /** Зелёная линия платформы толщиной в одну точку экрана, а клетка - три: смотрим и соседние строки, иначе половины платформ не видно. */
+    private void thin(Frame f, Scene s, float cs, int gx1) {
+        int d = Math.max(1, Math.round(cs / 3));
+        for (int y = s.by; y < s.by + s.h; y++) {
+            int py = (int) ((y + 0.5f) * cs);
+            if (py - d < 0 || py + d >= f.h) continue;
+            for (int x = s.bx; x < Math.min(gw - 1, gx1 - 20); x++) {
+                int i = y * gw + x;
+                if (g[i] != NONE || x >= s.bx + s.w && x < s.bx + s.w + 4) continue;
+                int px = (int) ((x + 0.5f) * cs);
+                if (classify(f.get(px, py - d)) == GREEN || classify(f.get(px, py + d)) == GREEN) g[i] = GREEN;
+            }
+        }
     }
 
     /** Вокруг сердца игра рисует тонкую обводку (белую или голубую). Это не кость - стираем. */

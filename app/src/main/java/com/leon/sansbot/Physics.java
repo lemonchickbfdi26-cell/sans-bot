@@ -5,9 +5,9 @@ final class Physics {
     static final float DT = 1f / 30;
     static final float R = 4;
     float walk = 2f;
-    /** Рывок, по записям: сердце на миг белеет, потом 6 шагов летит в сторону зажатых стрелок, около 56 клеток. */
+    /** Рывок, по записям: сердце на миг белеет, потом 6 шагов летит в сторону зажатых стрелок, около 45 клеток. */
     static final int DASH_WAIT = 2, DASH_STEPS = 6;
-    static final float DASH = 9.3f, DASH_X = 7.2f, DASH_Y = 6f;
+    static final float DASH = 7.5f, DASH_X = 7.2f, DASH_Y = 6f;
     /** Насколько центр сердца выше верхней линии платформы, когда стоит на ней. */
     static final float ON = 2.6f;
 

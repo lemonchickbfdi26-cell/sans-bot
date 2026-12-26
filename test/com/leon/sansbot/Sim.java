@@ -64,7 +64,7 @@ public class Sim {
         return f;
     }
 
-    boolean zHeld; static final float PL = 5;
+    float armT = -9; boolean dashEnd; boolean zHeld; static final float PL = 5;
     int hits; float hitT; static StringBuilder where;
     void tick(float t, int k) { // 30 раз в секунду
         while (!evs.isEmpty() && evs.get(0).t <= t) { Ev e = evs.remove(0); blue = e.blue; grav = e.grav; v = blue ? -12 : 0; ground = false; }
@@ -81,10 +81,12 @@ public class Sim {
             float[] n = {side ? 0 : 0};
             boolean z = (k & 16) != 0;
             for (Ob o : obs) if (o.ring) { if (t >= o.from && Math.abs(x - o.x - 7) < 15 && Math.abs(y - o.y - 6) < 15) { dashUsed = false; } }
-            if (z && !zHeld && !side && !dashUsed && dashN == 0 && (lx != 0 || ly != 0)) { dashN = 8; dashX = lx; dashY = ly; dashUsed = true; dashesDone++; }
+            if ((k & 15) != 0 && !z) armT = t;
+            boolean late = t - armT < .06f, hopUp = ground && lx == 0 && ly < 0;
+            if (z && !zHeld && !side && !dashUsed && dashN == 0 && (lx != 0 || ly != 0) && !late && !hopUp) { dashN = 8; dashX = lx; dashY = ly; dashUsed = true; dashesDone++; }
             zHeld = z;
             float mv = s * walk * dt;
-            if (dashN > 0) { dashN--; boolean go = dashN < 6; float q = dashX != 0 && dashY != 0 ? 1 : 1.29f; mv = go ? dashX * 14.4f * q : 0; v = go ? -dashY * 12 * (dashX != 0 ? 1 : 1.5f) : 0; if (dashN == 0) v = 0.6f; }
+            if (dashN > 0) { dashN--; boolean go = dashN < 6; float q = dashX != 0 && dashY != 0 ? 1 : 1.04f; mv = go ? dashX * 14.4f * q : 0; v = go ? -dashY * 12 * (dashX != 0 ? 1 : 1.25f) : 0; dashEnd = dashN == 0; }
             else {
                 if (up && !jumpHeld && ground) v = jump;
                 else if (!ground || v != 0) {
@@ -95,6 +97,7 @@ public class Sim {
             }
             jumpHeld = up;
             float d = v * dt;
+            if (dashEnd) { v = 0.6f; dashEnd = false; }
             ground = false;
             if (side) { y += mv; x += grav == 1 ? d : -d; } else { x += mv; y += grav == 2 ? d : -d; }
             if (grav == 0) for (Ob o : obs) if (o.plat && t >= o.from && x > o.x - 4 && x < o.x + o.w + 4 && v <= 0 && oy + PL <= o.y + 3 && y + PL >= o.y) { y = o.y - PL; v = 0; ground = true; x += o.vx / 30; }
@@ -190,7 +193,7 @@ public class Sim {
     // мир из записи: карта и скорость настоящие
     int[][] world;
     void low(Random r) { box(362, 128); dur = 11.5f; blue = true; x = 177; y = 119; world = Maps.LOW; }
-    void high(Random r) { box(362, 128); dur = 7f; blue = true; x = 177; y = 119; world = Maps.HIGH; }
+    void high(Random r) { box(362, 128); dur = 7f; blue = true; x = 177; y = 119; world = Maps.HIGH; dur = 9.5f; }
     void moveWorld(float t) {
         int n = Math.round(t * 30);
         if (world == Maps.HIGH) { float nh = 2 * Math.max(64, Math.min(144, 64 + (n - 82) * 8)); y += nh - bh; bh = nh; by = 390 - bh; }
@@ -223,9 +226,9 @@ public class Sim {
             float t = i / 60f;
             while (!q.isEmpty() && q.firstKey() <= t) keys = q.pollFirstEntry().getValue();
             if (keys != was) {
-                if (keys != 0) lost = LOSS && last != 0 && t - upT < .07f && lastLen < .045f && last != keys;
-                if (was != 0) { last = was; lastLen = t - downT; upT = t; }
-                if (keys != 0) downT = t;
+                if (keys != 0 && (keys & was) == keys) { } else if (keys != 0) lost = LOSS && last != 0 && t - upT < .07f && lastLen < .045f && last != keys;
+                if (was != 0 && (keys == 0 || (keys & was) != keys)) { last = was; lastLen = t - downT; upT = t; }
+                if (keys != 0 && (keys & was) != keys) downT = t;
                 was = keys;
             }
             if (i % 2 == 0) s.tick(t, lost ? 0 : keys);

@@ -43,7 +43,9 @@ final class Brain {
         hn = 0;
         model = null;
         logN = 0;
-        giantAt = -9999;
+        giantAt = platAt = releasedAt = -9999;
+        cocked = 0;
+        maps.reset();
         changedAt = 0;
         tap = 0;
         commitUntil = jumpAgain = flyUntil = 0;
@@ -101,8 +103,13 @@ final class Brain {
         lessons.see(s, now);
         watchHp(s);
         planner.homeX = lessons.x();
-        lessons.exact = memory.scripted();
+        lessons.exact = memory.scripted() || maps.known();
         if (s.blue) planner.calm = true;
+        if (s.platforms) platAt = now;
+        else if (maps.known() && s.blue && s.grav == Scene.DOWN && s.w > 170 && s.w < 190 && now - platAt < 1500) {
+            // платформа на миг пропала из виду, а мир едет дальше: карту не бросаем
+            s.platforms = true;
+        }
         if (s.platforms) memory.drop();
         else if (!guess) {
             java.util.List<int[]> seen = new java.util.ArrayList<>();
@@ -184,12 +191,19 @@ final class Brain {
             return held;
         }
         committed = false;
+        if (cocked != 0) {
+            // стрелки отпущены, ждём, пока игра это заметит, - и только потом рывок
+            if (now < cockedAt) return held = 0;
+            int k = cocked;
+            cocked = 0;
+            return dash(k, now);
+        }
         // честно нажали, а сердце не взлетело: противоположная стрелка залипла в игре
         if (s.blue && fit.dud >= 1) return poke(now, Planner.fromCanon(Planner.D, s.grav));
         // рывок нужен только на платформах; среди костей он уносит из безопасного центра
         boolean plat = false;
         for (Comp c : s.comps) plat |= c.type == Comp.PLATFORM;
-        boolean dashOk = dashEnabled && plat && s.blue && now - lastDash > 420;
+        boolean dashOk = dashEnabled && (plat || s.platforms) && s.blue && now - lastDash > 420;
         Scene k0 = s;
         if (plat && s.blue && s.grav == Scene.DOWN) {
             if (planner.stands(k0) && now - lastDash > 420) spent = false;
@@ -202,7 +216,16 @@ final class Brain {
         }
         // игра теряет нажатие, если перед ним было совсем короткое: начатое держим хотя бы три кадра
         boolean fresh = (held & 15) != 0 && now - changedAt < MIN_PRESS;
-        if (memory.drill() && s.blue) return fresh ? held : drill(s, now);
+        if (memory.drill() && s.blue) return fresh ? held & 15 : drill(s, now);
+        if (s.blue && s.grav == Scene.UP && Math.abs(s.w - 87) < 4 && s.comps.isEmpty() && !memory.knows()) {
+            // сейчас пойдёт волна: место под неё занимаем заранее, пока голубой кости ещё нет
+            int k = fresh ? held & 15 : s.sx < WAVE_X - (held != 0 ? 5 : 3) ? Planner.R : s.sx > WAVE_X + (held != 0 ? 5 : 3) ? Planner.L : 0;
+            if (k != held) changedAt = now;
+            held = k;
+            log(now, k);
+            status = "жду волну";
+            return k;
+        }
         planner.noJump = now < jumpAgain ? (int) Math.ceil((jumpAgain - now) / 33.4) : 0;
         int keys = planner.plan(s, vUp, held & 15, latency, dashOk, pending, before);
         // угроз нет - и прыгать незачем: в прыжке любая голубая кость бьёт
@@ -221,25 +244,16 @@ final class Brain {
         int up = s.blue ? Planner.fromCanon(Planner.U, s.grav) : 0;
         if ((held & up) != 0 && (keys & up) != 0 && (keys & Planner.Z) == 0 && planner.route == null) keys = held & 15;
         if ((keys & Planner.Z) != 0) {
-            after = (keys & Planner.AL) != 0 ? Planner.L : (keys & Planner.AR) != 0 ? Planner.R : 0;
-            keys &= 31;
-            // рывок - одно цельное нажатие: стрелки и Z вместе, и ничем его не перебиваем
-            lastDash = now;
-            spent = true;
-            tap = 110;
-            jumpKey = 31;
-            committed = false;
-            commitUntil = now + tap;
-            flyUntil = now + (long) (latency * 1000) + (Physics.DASH_WAIT + Physics.DASH_STEPS) * 33 + 30;
-            log(now, keys);
-            held = 0;
-            log(commitUntil, 0);
-            fit.cancel();
-            onsetT = -1;
-            steadySince = 0;
-            dashes++;
-            status = "РЫВОК!";
-            return keys;
+            if ((held & 15) != 0 || now - releasedAt < GAP - 15) {
+                cocked = keys;
+                cockedAt = ((held & 15) != 0 ? now : releasedAt) + GAP;
+                if (held != 0) releasedAt = changedAt = now;
+                held = 0;
+                log(now, 0);
+                status = "готовлю рывок";
+                return 0;
+            }
+            return dash(keys, now);
         }
         if ((keys & 15) != (held & 15)) steadySince = 0;
         if (prevQuiet && (keys & prevMask) != 0 && (keys & Planner.Z) == 0) {
@@ -248,7 +262,10 @@ final class Brain {
             onY = prevY;
             prevQuiet = false;
         }
-        if (keys != held) changedAt = now;
+        if (keys != held) {
+            changedAt = now;
+            if ((held & 15) != 0 && (keys & 15) == 0) releasedAt = now;
+        }
         held = keys;
         log(now, keys);
         if (planner.hop > 0) {
@@ -266,8 +283,36 @@ final class Brain {
         return keys;
     }
 
+    private int cocked;
+    private long cockedAt, releasedAt = -9999;
+    /** Записи: рывок срабатывал каждый раз, когда стрелки до него были отпущены хотя бы два кадра, и ни разу, когда меньше. */
+    static int GAP = 80;
+    private static final float WAVE_X = 74;
+
+    private int dash(int keys, long now) {
+        after = (keys & Planner.AL) != 0 ? Planner.L : (keys & Planner.AR) != 0 ? Planner.R : 0;
+        keys &= 31;
+        // рывок - одно цельное нажатие: стрелки и Z вместе, и ничем его не перебиваем
+        lastDash = now;
+        spent = true;
+        tap = 110;
+        jumpKey = 31;
+        committed = false;
+        commitUntil = now + tap;
+        flyUntil = now + (long) (latency * 1000) + (Physics.DASH_WAIT + Physics.DASH_STEPS) * 33 + 30;
+        log(now, keys);
+        held = 0;
+        log(commitUntil, 0);
+        fit.cancel();
+        onsetT = -1;
+        steadySince = 0;
+        dashes++;
+        status = "РЫВОК!";
+        return keys;
+    }
+
     static int MIN_PRESS = 50, TAP = 112;
-    private long changedAt, giantAt = -9999, stillAt;
+    private long platAt = -9999, changedAt, giantAt = -9999, stillAt;
     private float stillX, stillY;
 
     /** Держим стрелку, а сердце стоит посреди рамки: игра нажатие потеряла, надо отпустить и нажать заново. */
@@ -316,12 +361,17 @@ final class Brain {
         jumpKey = Planner.fromCanon(Planner.U, s.grav);
         boolean ground = s.ry(s.sx, s.sy) > (side ? s.w : s.h) - 7;
         float wait = Float.isNaN(left) ? 9999 : left - lead[0] - reach;
-        if (home >= 0 && Math.abs(p - home) > (held != 0 ? 1.5f : 3) && wait > 130) {
+        boolean blueBone = false;
+        for (Comp c : s.comps) blueBone |= c.type == Comp.CYAN;
+        if (memory.hold() > 0 && (Float.isNaN(left) || blueBone)) {
+            // голубая рядом - замереть; прыжок отыгран - навстречу волне
+            if (Float.isNaN(left) && memory.goLeft()) keys = Planner.L;
+        } else if (home >= 0 && Math.abs(p - home) > (held != 0 ? 1.5f : 3) && wait > 130) {
             keys = side ? (p > home ? Planner.U : Planner.D) : p > home ? Planner.L : Planner.R;
         }
         // кадр приходит раз в ~30 мс: жмём на ближайшем к нужному моменту
         if (wait < 16 && now >= jumpAgain) {
-            tap = home >= 0 ? TAP : 100;
+            tap = memory.hold() > 0 ? memory.hold() : home >= 0 ? TAP : 100;
             keys = jumpKey;
             commitUntil = now + tap;
             jumpAgain = now + 330;

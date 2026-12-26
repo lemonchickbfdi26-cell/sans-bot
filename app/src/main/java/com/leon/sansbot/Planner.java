@@ -569,6 +569,8 @@ final class Planner {
         // первые шаги просчитываем точнее: от одного кадра зависит высота низкого прыжка
         a.dashUsed |= dashSpent;
         vNow = flat && route != null ? route.cost(off + scroll * lat, a.x, h - a.y, a.v, a.ground, a.dashUsed) : 0;
+        // платформы без карты телефон считал по трети секунды на кадр - лучше грубее, но вовремя
+        final int width = flat && route == null ? Math.min(60, this.width) : this.width;
         final int fine = 6, layers = fine + (hz - fine) / 2;
         List<java.util.HashMap<Long, St>> maps = new ArrayList<>();
         for (int i = 0; i <= layers; i++) maps.add(new java.util.HashMap<>());
@@ -597,7 +599,8 @@ final class Planner {
                     q.x = p.x; q.y = p.y; q.v = p.v; q.c = p.c;
                     q.ground = p.ground; q.held = p.held; q.dashUsed = p.dashUsed || dash;
                     // зажатые кнопки перед рывком надо отпустить - это ещё один шаг полёта по-старому
-                    int pre = dash && (p.side != 0 || p.held) ? 1 : 0;
+                    int pre = dash && (p.side != 0 || p.held) ? 3 : 0;
+                    if (dash && dx == 0 && p.ground) continue;
                     int len = dash ? pre + Physics.DASH_WAIT + Physics.DASH_STEPS + BLIND : mac;
                     if (dash) q.c += route != null ? 5 : 9;
                     if (dx != 0) q.c += 0.05f;

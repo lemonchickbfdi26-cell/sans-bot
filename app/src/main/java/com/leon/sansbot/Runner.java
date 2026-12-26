@@ -9,8 +9,8 @@ import java.util.List;
  */
 final class Runner {
     static final int L = Planner.L, R = Planner.R, U = Planner.U, Z = Planner.Z;
-    /** Рывок целиком: отпустить кнопки, побелеть, лететь, прийти в себя. */
-    static final int PRE = 1, POST = 6, DASH = PRE + Physics.DASH_WAIT + Physics.DASH_STEPS + POST;
+    /** Рывок целиком: отпустить стрелки хотя бы на два кадра (иначе игра его не засчитывает), побелеть, лететь, прийти в себя. */
+    static final int PRE = 3, POST = 6, DASH = PRE + Physics.DASH_WAIT + Physics.DASH_STEPS + POST;
     static final int SPAN = 40;
     private static final Physics ph = new Physics();
 
@@ -109,12 +109,14 @@ final class Runner {
             return s + n;
         }
         if (used) return 0;
-        int d = (a - D0) % 5, post = post(a), dx = d == 0 || d == 2 ? 1 : d == 1 || d == 3 ? -1 : 0;
+        int d = (a - D0) % 5, pre = side ? PRE : 1, post = post(a), dx = d == 0 || d == 2 ? 1 : d == 1 || d == 3 ? -1 : 0;
+        // с пола «вверх + Z» игра понимает как обычный прыжок
+        if (d == 4 && ground) return 0;
         boolean up = d >= 2;
         acc += 5;
-        for (int e = 0; e < PRE; e++) step(t + e, 0, false, 0, 0, false);
+        for (int e = 0; e < pre; e++) step(t + e, 0, false, 0, 0, false);
         used = true;
-        t += PRE;
+        t += pre;
         int air = Physics.DASH_WAIT + Physics.DASH_STEPS;
         for (int e = 0; e < air + POST; e++) {
             if (e >= air) {
@@ -126,7 +128,7 @@ final class Runner {
                 step(t + e, 0, false, dx * sp, !up || !go ? .001f : dx != 0 ? Physics.DASH_Y : Physics.DASH, true);
             }
         }
-        return DASH;
+        return DASH - PRE + pre;
     }
 
     static int post(int a) {

@@ -32,7 +32,7 @@ final class Maps {
         for (int i = 0; i < h.length; i++) m.add(new int[]{1, i * 12, i * 12 + 4, h[i], 0});
         // что дальше, на записях не видно; на всякий случай считаем, что лес продолжается
         for (int i = h.length; i < h.length + 12; i++) m.add(new int[]{1, i * 12, i * 12 + 4, 86, 0});
-        int[][] p = {{26, 50, 33}, {87, 111, 45}, {189, 213, 102}, {236, 261, 77}, {236, 261, 41}, {395, 420, 98}};
+        int[][] p = {{26, 50, 33}, {87, 111, 45}, {189, 213, 102}, {236, 261, 77}, {236, 261, 41}, {395, 420, 98}, {448, 473, 104}};
         for (int[] q : p) m.add(new int[]{Comp.PLATFORM, q[0], q[1], q[2], 0});
         return m.toArray(new int[0][]);
     }
@@ -92,7 +92,8 @@ final class Maps {
         sure = 0;
     }
 
-    boolean known() { return map != null && sure >= 3; }
+    /** Платформы двух карт стоят на разной высоте, спутать их нельзя, поэтому верим сразу. */
+    boolean known() { return map != null && sure >= 1; }
 
     /** Дорисовывает к кадру то, чего ещё не видно. */
     List<Comp> beyond(Scene s, long now) {
@@ -117,7 +118,7 @@ final class Maps {
 
     private void find(Scene s, long now) {
         List<Comp> p = new ArrayList<>();
-        for (Comp c : s.comps) if (c.type == Comp.PLATFORM && c.x0 > 1 && (c.x1 < s.w - 2 || c.x0 > s.w + 5) && c.w() > 10) p.add(c);
+        for (Comp c : s.comps) if (c.type == Comp.PLATFORM && c.x0 > 1 && (c.x1 < s.w - 2 || c.x0 > s.w + 5) && c.w() > 8) p.add(c);
         if (map != null) off += s.scroll * Math.min(1200, now - at) / 1000f;
         at = now;
         float top = 0, to = 0;
@@ -153,6 +154,9 @@ final class Maps {
     }
 
     private static boolean same(Comp c, int[] i, int h) {
-        return Math.abs(h - i[3] - c.y0) <= 2 && Math.abs(c.x1 - c.x0 - (i[2] - i[1])) <= 2;
+        if (Math.abs(h - i[3] - c.y0) > 2) return false;
+        int w = c.x1 - c.x0, m = i[2] - i[1];
+        // только выезжает из-за правого края картинки: ширину ещё не видно, хватит высоты
+        return Math.abs(w - m) <= 2 || c.x1 >= 236 && w < m;
     }
 }

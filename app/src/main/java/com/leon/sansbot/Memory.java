@@ -37,6 +37,8 @@ final class Memory {
         final List<float[]> beats = new ArrayList<>();
         /** Где стоять, -1 - где стоишь. */
         float home = -1;
+        /** Сколько мс держать прыжок (0 - обычный тычок) и до какой мс часов потом идти влево. */
+        int hold = 0, leftTill = 0;
         /** Кости видны только между этими клетками: дальше их закрывают заборы по бокам. */
         int from = 0, to = 9999;
 
@@ -119,6 +121,12 @@ final class Memory {
         w.add(2, 54, 0, 5, 86, 120, 0, 0);
         int[] hump = {15, 18, 21, 24, 27, 30, 33, 35, 36, 38, 38, 36, 35, 33, 30, 27, 24, 21, 18, 15};
         for (int i = 0; i < hump.length; i++) w.add(1, -6 * i, 0, 5, hump[i] + 1, 120, 0, 0);
+        // единственный надёжный способ перелететь волну, найден перебором: стоять справа, пропустить голубую кость,
+        // самый длинный прыжок на месте, потом навстречу волне
+        w.beats.add(new float[]{267, 0, 0});
+        w.home = 74;
+        w.hold = 800;
+        w.leftTill = 1700;
         put(w);
         // Вступление: коридор костей справа, {верхняя кость до, нижняя от}
         Script s = new Script("R_87x86", 87, 86, 5300, 1500);
@@ -192,6 +200,10 @@ final class Memory {
 
     /** Есть ли у этой атаки ноты и где под них стоять. */
     boolean drill() { return scripted() && !((Script) tape).beats.isEmpty(); }
+
+    int hold() { return ((Script) tape).hold; }
+
+    boolean goLeft() { return clock < ((Script) tape).leftTill; }
 
     float home() { return ((Script) tape).home; }
 
