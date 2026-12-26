@@ -87,12 +87,21 @@ final class Planner {
             runner.see(k, Maps.world(world, o), Maps.top(world, o, s.h));
         }
         runner.set(a.x, h - a.y, a.v, a.ground, a.dashUsed);
-        int act = runner.choose(route, off - 60 * lat, (held & 3) != 0, held);
+        int act = runner.choose(route, off - 60 * lat, (held & 3) != 0 || recent, held);
         danger = runner.best;
         int k = Runner.keys(act);
-        if (act >= 3 && act < Runner.D0) hop = Runner.HOLD[(act - 3) / 3];
+        if (act >= 3 && act < Runner.D0) {
+            // нажать на долю кадра раньше приземления - значит не прыгнуть вовсе
+            if (landed < 1.2f || noJump > 0) return k & ~U;
+            hop = Runner.HOLD[(act - 3) / 3];
+        }
         return k;
     }
+
+    /** Сколько кадров сердце уже будет стоять к моменту, когда нажатие дойдёт. */
+    private float landed;
+    /** Стрелки отпущены только что: рывок раньше чем через два кадра не засчитают. */
+    boolean recent;
 
     private St start(Scene s, float vUp, int[] pending, int prevKeys) {
         St a = new St();
@@ -101,10 +110,12 @@ final class Planner {
         a.v = vUp;
         a.held = (prevKeys & U) != 0;
         settle(a);
+        landed = a.ground ? 9 : 0;
         float f = lat / Physics.DT / Math.max(1, pending.length);
         for (int i = 0; i < pending.length; i++) {
             int p = pending[i];
             step(a, -(pending.length - i - 1) * f, dir(p, L, R), (p & U) != 0 && (p & Z) == 0, 0, 0, f);
+            landed = a.ground ? landed + f : 0;
         }
         return a;
     }
@@ -626,7 +637,7 @@ final class Planner {
                             boolean up = (act & U) != 0, go = e >= pre + Physics.DASH_WAIT;
                             float sp = !go ? 0 : up && dx != 0 ? Physics.DASH_X : Physics.DASH;
                             if (e == pre) q.dashUsed = true;
-                            step(q, k + e, 0, false, dx * sp, !up || !go ? 0.001f : dx != 0 ? Physics.DASH_Y : Physics.DASH, 1);
+                            step(q, k + e, 0, false, dx * sp, !up || !go ? 0.001f : dx != 0 ? Physics.DASH_Y : Physics.DASH_UP, 1);
                         } else step(q, k + e, dx, j, 0, 0, 1);
                         boolean mv = Math.abs(q.x - px) > 0.3f || Math.abs(q.y - py) > 0.3f;
                         if (k + e < hz || flat) q.c += cost(k + e, q.x, q.y, mv);

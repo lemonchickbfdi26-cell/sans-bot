@@ -227,6 +227,7 @@ final class Brain {
             return k;
         }
         planner.noJump = now < jumpAgain ? (int) Math.ceil((jumpAgain - now) / 33.4) : 0;
+        planner.recent = now - releasedAt < GAP - 15;
         int keys = planner.plan(s, vUp, held & 15, latency, dashOk, pending, before);
         // угроз нет - и прыгать незачем: в прыжке любая голубая кость бьёт
         if (s.blue && !s.platforms && s.comps.isEmpty() && s.beams.isEmpty() && (keys & Planner.Z) == 0) {
@@ -374,7 +375,9 @@ final class Brain {
             tap = memory.hold() > 0 ? memory.hold() : home >= 0 ? TAP : 100;
             keys = jumpKey;
             commitUntil = now + tap;
-            jumpAgain = now + 330;
+            // кнопке прыжка нужно побыть отпущенной, иначе игра не заметит нового нажатия
+            jumpAgain = Math.max(now + 330, commitUntil + 70);
+            if ((held & 15) == 0) releasedAt = commitUntil;
             log(now, keys);
             held = 0;
             log(commitUntil, 0);
@@ -512,6 +515,7 @@ final class Brain {
 
     private Planner.St model;
     private long modelT;
+    private int modelH, modelW;
 
     /** Вертикальная скорость: модель прыжка, поправленная тем, что видно на экране. */
     private float trackV(Scene s, long now, long latMs) {
@@ -520,6 +524,10 @@ final class Brain {
         n.x = c.sx;
         n.y = c.sy;
         float dt = (now - modelT) / 1000f;
+        // рамка на ходу растёт вверх: сердце от этого не падает, просто потолок уехал
+        if (model != null && Math.abs(c.w - modelW) < 4) model.y += c.h - modelH;
+        modelH = c.h;
+        modelW = c.w;
         if (hn >= 2 && model != null && dt > 0.004f && dt < 0.2f) {
             int g = s.grav;
             float meas = (model.y - n.y) / dt * Physics.DT;

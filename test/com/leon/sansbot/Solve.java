@@ -12,7 +12,7 @@ public class Solve {
         int w = Integer.parseInt(a[0]);
         float slip = Float.parseFloat(a[1]);
         int[][] m = w == 0 ? Maps.LOW : Maps.HIGH;
-        int nu = w == 0 ? 32 : 72, T = w == 0 ? 336 : 282, N = T + 40, S = NV * 2, RING = 20;
+        int nu = w == 0 ? 32 : 72, T = w == 0 ? 336 : 450, N = T + 40, S = NV * 2, RING = 20;
         Runner[] run = {new Runner(), new Runner()};
         for (Runner r : run) { r.bones = new float[N][][]; r.plats = new float[N][][]; r.rings = new float[N][][]; r.ceil = new float[N];
             for (int t = 0; t < N; t++) r.see(t, Maps.world(m, Route.START - 2 * t), Maps.top(m, Route.START - 2 * t, 64)); }

@@ -86,7 +86,7 @@ public class Sim {
             if (z && !zHeld && !side && !dashUsed && dashN == 0 && (lx != 0 || ly != 0) && !late && !hopUp) { dashN = 8; dashX = lx; dashY = ly; dashUsed = true; dashesDone++; }
             zHeld = z;
             float mv = s * walk * dt;
-            if (dashN > 0) { dashN--; boolean go = dashN < 6; float q = dashX != 0 && dashY != 0 ? 1 : 1.04f; mv = go ? dashX * 14.4f * q : 0; v = go ? -dashY * 12 * (dashX != 0 ? 1 : 1.25f) : 0; dashEnd = dashN == 0; }
+            if (dashN > 0) { dashN--; boolean go = dashN < 6; float q = dashX != 0 && dashY != 0 ? 13.6f : 14; mv = go ? dashX * q : 0; v = go ? -dashY * (dashX != 0 ? 10.7f : 12.4f) : 0; dashEnd = dashN == 0; }
             else {
                 if (up && !jumpHeld && ground) v = jump;
                 else if (!ground || v != 0) {
@@ -100,7 +100,7 @@ public class Sim {
             if (dashEnd) { v = 0.6f; dashEnd = false; }
             ground = false;
             if (side) { y += mv; x += grav == 1 ? d : -d; } else { x += mv; y += grav == 2 ? d : -d; }
-            if (grav == 0) for (Ob o : obs) if (o.plat && t >= o.from && x > o.x - 4 && x < o.x + o.w + 4 && v <= 0 && oy + PL <= o.y + 3 && y + PL >= o.y) { y = o.y - PL; v = 0; ground = true; x += o.vx / 30; }
+            if (grav == 0) for (Ob o : obs) if (o.plat && t >= o.from && x > o.x - 1 && x < o.x + o.w + 1 && v <= 0 && oy + PL <= o.y + 1 && y + PL >= o.y) { y = o.y - PL; v = 0; ground = true; x += o.vx / 30; }
             float lo = grav == 2 && bw < 200 ? 6 : 8, hx = bw - 8, hy = bh - 8;
             if (grav == 0 && y >= hy || grav == 2 && y <= lo || grav == 1 && x <= lo || grav == 3 && x >= hx) { v = 0; ground = true; }
             if (v > 0 && (grav == 0 && y <= lo || grav == 2 && y >= hy || grav == 1 && x >= hx || grav == 3 && x <= lo)) v = 0;
@@ -193,7 +193,7 @@ public class Sim {
     // мир из записи: карта и скорость настоящие
     int[][] world;
     void low(Random r) { box(362, 128); dur = 11.5f; blue = true; x = 177; y = 119; world = Maps.LOW; }
-    void high(Random r) { box(362, 128); dur = 7f; blue = true; x = 177; y = 119; world = Maps.HIGH; dur = 9.5f; }
+    void high(Random r) { box(362, 128); dur = 7f; blue = true; x = 177; y = 119; world = Maps.HIGH; dur = 14.5f; }
     void moveWorld(float t) {
         int n = Math.round(t * 30);
         if (world == Maps.HIGH) { float nh = 2 * Math.max(64, Math.min(144, 64 + (n - 82) * 8)); y += nh - bh; bh = nh; by = 390 - bh; }

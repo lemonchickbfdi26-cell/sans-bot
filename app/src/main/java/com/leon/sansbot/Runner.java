@@ -12,6 +12,7 @@ final class Runner {
     /** Рывок целиком: отпустить стрелки хотя бы на два кадра (иначе игра его не засчитывает), побелеть, лететь, прийти в себя. */
     static final int PRE = 3, POST = 6, DASH = PRE + Physics.DASH_WAIT + Physics.DASH_STEPS + POST;
     static final int SPAN = 40;
+    private static final float EDGE = .6f;
     private static final Physics ph = new Physics();
 
     float[][][] bones = new float[SPAN][][], plats = new float[SPAN][][], rings = new float[SPAN][][];
@@ -63,6 +64,9 @@ final class Runner {
                 v = 0;
                 ground = true;
                 vx -= 2;
+                // у самого края стоять опасно: опоздали на кадр - и уже падаем
+                float edge = Math.min(x - p[1], p[2] - x);
+                if (edge < 4) acc += (4 - edge) * EDGE;
             }
         }
         if (u <= 4) {
@@ -125,7 +129,7 @@ final class Runner {
             } else {
                 boolean go = e >= Physics.DASH_WAIT;
                 float sp = !go ? 0 : up && dx != 0 ? Physics.DASH_X : Physics.DASH;
-                step(t + e, 0, false, dx * sp, !up || !go ? .001f : dx != 0 ? Physics.DASH_Y : Physics.DASH, true);
+                step(t + e, 0, false, dx * sp, !up || !go ? .001f : dx != 0 ? Physics.DASH_Y : Physics.DASH_UP, true);
             }
         }
         return DASH - PRE + pre;
@@ -163,7 +167,7 @@ final class Runner {
             for (int b = 0; b < ACTS; b++) {
                 set(x1, u1, v1, g1, s1);
                 acc = c1;
-                int k = act(n, b, a % 3 != 0 && a < D0);
+                int k = act(n, b, a % 3 != 0 && a < D0 || a >= 3 && a < D0 && b >= D0);
                 if (k == 0) continue;
                 m = Math.min(m, acc + r.cost(off - 2 * (n + k), x, u, v, ground, used));
             }
