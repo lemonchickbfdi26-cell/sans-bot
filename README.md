@@ -14,6 +14,6 @@
 Бой с Хлебом (`Bread.java`) проверяется отдельным симулятором: нужна папка с картинками `crumb*.png` и `loaf.png`.
 
     javac -encoding UTF-8 -d out app/src/main/java/com/leon/sansbot/{Frame,Bread}.java test/com/leon/sansbot/BreadSim.java
-    java -cp out com.leon.sansbot.BreadSim папка 60 260 900 100
+    java -cp out com.leon.sansbot.BreadSim папка 40 320 630 60
 
 Таблицы для атак с платформами (`route0.gz`, `route1.gz`) пересчитываются так: добавь к списку файлов `test/com/leon/sansbot/Solve.java` и запусти `java -cp out com.leon.sansbot.Solve 0 0.05`, потом то же с `1`.

@@ -74,7 +74,7 @@ public class BotService extends AccessibilityService {
         loadMemory();
         brain.dashEnabled = prefs.getBoolean("dash", true);
         hleb = prefs.getBoolean("hleb", false);
-        bread.latency = Math.max(0.05f, Math.min(0.19f, prefs.getFloat("hlebLat", bread.latency)));
+        bread.latency = Math.max(0.01f, Math.min(0.15f, prefs.getFloat("hlebLat2", bread.latency)));
         keyThread = new HandlerThread("keys");
         keyThread.start();
         keys = new KeyDriver(this, new Handler(keyThread.getLooper()));
@@ -213,7 +213,7 @@ public class BotService extends AccessibilityService {
         keys.set(0);
         play.setText("▶ Старт");
         info.setText("выключен");
-        prefs.edit().putFloat("lat5", brain.latency).putFloat("hlebLat", bread.latency).apply();
+        prefs.edit().putFloat("lat5", brain.latency).putFloat("hlebLat2", bread.latency).apply();
     }
 
     private void run() {
@@ -222,6 +222,7 @@ public class BotService extends AccessibilityService {
         final boolean loaf = hleb;
         brain.reset();
         bread.reset();
+        keys.listener = loaf ? bread : null;
         synchronized (log) {
             log.setLength(0);
         }

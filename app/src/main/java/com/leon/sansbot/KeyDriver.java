@@ -25,6 +25,8 @@ final class KeyDriver {
     volatile int cancels;
     /** Что на самом деле нажато и сколько мс Android выполнял последний жест - для записи боя. */
     volatile int down, took;
+    /** Кому сразу сказать, что нажатие изменилось. */
+    volatile Bread listener;
     private long sent, pressedAt, freeAt;
     /** Сколько все кнопки должны побыть отпущенными перед рывком: в записях хватало 50 мс и не хватало 37. */
     private static final int CLEAN = 70;
@@ -141,6 +143,8 @@ final class KeyDriver {
         System.arraycopy(next, 0, cur, 0, N);
         sent = android.os.SystemClock.uptimeMillis();
         down = k;
+        Bread b = listener;
+        if (b != null) b.pressed(sent, k);
     }
 
     /** Палец чуть дрожит на 2 пикселя: совсем неподвижный кусочек жеста Android выбрасывает. */
@@ -174,7 +178,11 @@ final class KeyDriver {
             boolean free = true;
             for (int i = 0; i < N; i++) free &= cur[i] == null;
             if (free && down != 0 || kind == 1) freeAt = android.os.SystemClock.uptimeMillis();
-            if (free) down = 0;
+            if (free) {
+                down = 0;
+                Bread b = listener;
+                if (b != null) b.pressed(android.os.SystemClock.uptimeMillis(), 0);
+            }
             pump();
         }
 
