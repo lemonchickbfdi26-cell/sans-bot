@@ -40,6 +40,9 @@ public class BotService extends AccessibilityService {
             275f / 1600, 572f / 720, 430f / 1600, 572f / 720,
             1376f / 1600, 404f / 720, 1376f / 1600, 572f / 720,
             1268f / 1600, 229f / 720};
+    /** То же для игры с Хлебом (ru.jjk.hlebbattles): точки на экране 1600x720. */
+    private static final float[] DEF_BREAD = {426, 569, 560, 569, 1145, 457, 1145, 605, 1055, 299};
+    private static final String BREAD_APP = "ru.jjk.hlebbattles";
     private static final String[] NAMES = {"←", "→", "↑", "↓", "Z"};
 
     private WindowManager wm;
@@ -47,12 +50,15 @@ public class BotService extends AccessibilityService {
     private HandlerThread keyThread;
     private KeyDriver keys;
     private LinearLayout panel;
-    private Button play, dash;
+    private Button play, dash, mode;
     private TextView info;
     private View calib;
     private SharedPreferences prefs;
 
     private final Brain brain = new Brain();
+    private final Bread bread = new Bread();
+    /** Дерёмся с Хлебом, а не с Сансом. */
+    private volatile boolean hleb;
     private volatile boolean running;
     private Thread loop;
 
@@ -67,6 +73,8 @@ public class BotService extends AccessibilityService {
         brain.lessons.load(prefs.getString("lessons3", ""));
         loadMemory();
         brain.dashEnabled = prefs.getBoolean("dash", true);
+        hleb = prefs.getBoolean("hleb", false);
+        bread.latency = Math.max(0.05f, Math.min(0.19f, prefs.getFloat("hlebLat", bread.latency)));
         keyThread = new HandlerThread("keys");
         keyThread.start();
         keys = new KeyDriver(this, new Handler(keyThread.getLooper()));
@@ -79,7 +87,11 @@ public class BotService extends AccessibilityService {
         wm.getDefaultDisplay().getRealMetrics(dm);
         float w = Math.max(dm.widthPixels, dm.heightPixels), h = Math.min(dm.widthPixels, dm.heightPixels);
         float[] p = new float[10];
-        for (int i = 0; i < 10; i++) p[i] = Math.round(prefs.getFloat("p" + i, DEF[i]) * (i % 2 == 0 ? w : h));
+        for (int i = 0; i < 10; i++) {
+            float side = i % 2 == 0 ? w : h;
+            float def = !hleb ? DEF[i] : i % 2 == 0 ? .5f + (DEF_BREAD[i] - 800) * h / 720 / w : DEF_BREAD[i] / 720;
+            p[i] = Math.round(prefs.getFloat((hleb ? "h" : "p") + i, def) * side);
+        }
         keys.pos = p;
     }
 
@@ -112,6 +124,9 @@ public class BotService extends AccessibilityService {
             else startBot();
         });
         panel.addView(play);
+        mode = btn("");
+        mode.setOnClickListener(v -> setMode(!hleb));
+        panel.addView(mode);
         dash = btn("");
         dash.setOnClickListener(v -> {
             brain.dashEnabled = !brain.dashEnabled;
@@ -148,7 +163,19 @@ public class BotService extends AccessibilityService {
         panel.setVisibility(landscape() ? View.VISIBLE : View.GONE);
     }
 
+    /** Переключает бой: у Санса и у Хлеба разные глаза, мозги и кнопки. */
+    private void setMode(boolean h) {
+        if (h == hleb || calib != null) return;
+        stopBot();
+        hleb = h;
+        prefs.edit().putBoolean("hleb", h).apply();
+        loadPos();
+        showDash();
+    }
+
     private void showDash() {
+        mode.setText(hleb ? "Бой: Хлеб" : "Бой: Санс");
+        dash.setVisibility(hleb ? View.GONE : View.VISIBLE);
         dash.setText(brain.dashEnabled ? "Рывок: да" : "Рывок: нет");
     }
 
@@ -172,6 +199,7 @@ public class BotService extends AccessibilityService {
         }
         if (calib != null) return;
         if (loop != null && loop.isAlive()) return;
+        loadPos();
         running = true;
         play.setText("⏸ Стоп");
         loop = new Thread(this::run, "bot");
@@ -185,13 +213,15 @@ public class BotService extends AccessibilityService {
         keys.set(0);
         play.setText("▶ Старт");
         info.setText("выключен");
-        prefs.edit().putFloat("lat5", brain.latency).apply();
+        prefs.edit().putFloat("lat5", brain.latency).putFloat("hlebLat", bread.latency).apply();
     }
 
     private void run() {
         long seq = -1, lastFrame = SystemClock.uptimeMillis(), lastUi = 0;
         int frames = 0;
+        final boolean loaf = hleb;
         brain.reset();
+        bread.reset();
         synchronized (log) {
             log.setLength(0);
         }
@@ -215,6 +245,23 @@ public class BotService extends AccessibilityService {
                 }
                 seq = f.seq;
                 lastFrame = now;
+                if (loaf) {
+                    int k = bread.step(f, now, keys.down);
+                    if (!running) break;
+                    keys.set(k);
+                    recordBread(now);
+                    frames++;
+                    if (now - lastUi > 500) {
+                        final String t = bread.status + "\n" + Math.round(frames * 1000f / Math.max(1, now - lastUi)) + " к/с, "
+                                + Math.round(bread.latency * 1000) + " мс\nсердце " + Math.round(bread.speed) + "\nсбоев " + keys.cancels;
+                        frames = 0;
+                        lastUi = now;
+                        ui.post(() -> {
+                            if (running) info.setText(t);
+                        });
+                    }
+                    continue;
+                }
                 if (keys.cancels != seenCancels) {
                     seenCancels = keys.cancels;
                     brain.broken = true;
@@ -342,6 +389,19 @@ public class BotService extends AccessibilityService {
         }
     }
 
+    private void recordBread(long now) {
+        if (!bread.hasBox) return;
+        synchronized (log) {
+            if (log.length() > 6_000_000) return;
+            log.append("hleb ").append(now).append(bread.record()).append(" D").append(keys.down).append(',').append(keys.took);
+            if (keys.cancels != lastCancels) {
+                lastCancels = keys.cancels;
+                log.append(" X ").append(keys.why);
+            }
+            log.append('\n');
+        }
+    }
+
     private void comp(Comp c, char q) {
         log.append(q).append(c.type).append(':').append(c.x0).append(',').append(c.x1).append(',').append(c.y0).append(',').append(c.y1)
                 .append('@').append(Math.round(c.vx)).append(',').append(Math.round(c.vy));
@@ -387,14 +447,16 @@ public class BotService extends AccessibilityService {
         v.addView(t, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         final int[] i = {0};
+        final String key = hleb ? "h" : "p";
+        final int count = hleb ? 4 : NAMES.length;
         final SharedPreferences.Editor ed = prefs.edit();
         v.setOnTouchListener((view, e) -> {
             if (e.getActionMasked() != MotionEvent.ACTION_DOWN) return true;
             DisplayMetrics dm = new DisplayMetrics();
             wm.getDefaultDisplay().getRealMetrics(dm);
-            ed.putFloat("p" + i[0] * 2, e.getRawX() / dm.widthPixels);
-            ed.putFloat("p" + (i[0] * 2 + 1), e.getRawY() / dm.heightPixels);
-            if (++i[0] < NAMES.length) {
+            ed.putFloat(key + i[0] * 2, e.getRawX() / dm.widthPixels);
+            ed.putFloat(key + (i[0] * 2 + 1), e.getRawY() / dm.heightPixels);
+            if (++i[0] < count) {
                 t.setText("Тапни в центр кнопки " + NAMES[i[0]]);
             } else {
                 ed.apply();
@@ -417,7 +479,10 @@ public class BotService extends AccessibilityService {
     }
 
     @Override
-    public void onAccessibilityEvent(AccessibilityEvent e) { }
+    public void onAccessibilityEvent(AccessibilityEvent e) {
+        // открыл игру с Хлебом - бот сам переключается на неё
+        if (panel != null && !hleb && e.getPackageName() != null && BREAD_APP.contentEquals(e.getPackageName())) setMode(true);
+    }
 
     @Override
     public void onInterrupt() { }
