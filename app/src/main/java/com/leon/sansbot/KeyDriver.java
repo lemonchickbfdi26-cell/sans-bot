@@ -143,8 +143,8 @@ final class KeyDriver {
         System.arraycopy(next, 0, cur, 0, N);
         sent = android.os.SystemClock.uptimeMillis();
         down = k;
-        Bread b = listener;
-        if (b != null) b.pressed(sent, k);
+        Bread who = listener;
+        if (who != null) who.pressed(sent, k);
     }
 
     /** Палец чуть дрожит на 2 пикселя: совсем неподвижный кусочек жеста Android выбрасывает. */
