@@ -13,7 +13,8 @@ final class Bread {
     /** Шаг картинки в точках и шаг плана в секундах. */
     private static final int S = 2;
     static final float DT = 1f / 30;
-    static final int STEPS = 32;
+    /** На сколько кадров вперёд считаем: обычно и в спирали - её узор известен заранее. */
+    static final int STEPS = 44, FAR = 84;
     /** Половина сердца: ближе к рамке оно не подходит. */
     private static final float HALF = 10;
 
@@ -48,11 +49,13 @@ final class Bread {
     List<Thing> things = new ArrayList<>();
     int redCells;
     /** Скорость сердца (точек в секунду) и задержка от нажатия до кадра. Бот уточняет их сам. */
-    float speed = 160, latency = 0.035f;
+    float speed = 160, latency = 0.045f;
     float danger;
     String status = "жду атаку";
     int keys;
     long lookNs, planNs;
+    /** Сколько микросекунд ушло на последний кадр. */
+    int spent;
 
     private float u, mid;
     private long boxAt = -100000, soulAt = -100000;
@@ -75,10 +78,12 @@ final class Bread {
         old = new ArrayList<>();
         hasBox = hasSoul = false;
         hn = 0;
-        on = 0;
         tick = 0;
         past = 0;
         hub = false;
+        form = false;
+        zoneAt = -100000;
+        strip = 0;
         keys = 0;
         status = "жду атаку";
     }
@@ -213,6 +218,7 @@ final class Bread {
         for (int j = 0; j < vh && redCells > 0 && redCells < 60; j++)
             for (int i = 0; i < vw; i++) if (g[j * vw + i] == RED) g[j * vw + i] = NONE;
 
+        zones(now);
         things = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             if (g[i] != LIT) continue;
@@ -221,6 +227,113 @@ final class Bread {
         }
         swirl();
         track(tick);
+    }
+
+    // ------------------------------------------------------------------ красные зоны и столбы
+
+    /** По клеткам ширины и высоты рамки: когда зона загорелась, когда её видели, когда вырос столб. Ноль - нет. */
+    private long[] cB = new long[0], cS = cB, cP = cB, rB = cB, rS = cB, rP = cB;
+    private int zx, zy, zw, zh;
+    /** Сколько зона горит до удара: одиночный столб быстрее остальных атак. Бот подправляет по ходу боя. */
+    private final float[] warn = {631, 431};
+    private static final int PILLAR = 250;
+    private long zoneAt;
+
+    private void zones(long now) {
+        zx = (int) Math.ceil((bx0 - ox) / S);
+        zy = (int) Math.ceil((by0 - oy) / S);
+        int w = (int) ((bx1 - ox) / S) - zx, h = (int) ((by1 - oy) / S) - zy;
+        if (w != zw || h != zh || cB.length != w || now - zoneAt > 3000) {
+            zw = w;
+            zh = h;
+            cB = new long[w];
+            cS = new long[w];
+            cP = new long[w];
+            rB = new long[h];
+            rS = new long[h];
+            rP = new long[h];
+        }
+        zoneAt = now;
+        int[] cr = new int[w], cl = new int[w], ct = new int[w], rr = new int[h], rl = new int[h], rt = new int[h];
+        for (int j = 0; j < h; j++)
+            for (int i = 0; i < w; i++) {
+                if (Math.abs(bx0 + i * S - sx) < 15 && Math.abs(by0 + j * S - sy) < 15) continue;
+                int c = g[(zy + j) * vw + zx + i];
+                ct[i]++;
+                rt[j]++;
+                if (c == RED) {
+                    cr[i]++;
+                    rr[j]++;
+                } else if (c == LIT) {
+                    cl[i]++;
+                    rl[j]++;
+                }
+            }
+        int wide = 0;
+        boolean rows = false;
+        for (int i = 0; i < w; i++) if (cB[i] > 0) wide++;
+        for (int j = 0; j < h; j++) rows |= rB[j] > 0;
+        int kind = wide > 0 && wide < 28 && !rows ? 1 : 0;
+        age(now, w, cr, cl, ct, cB, cS, cP, kind);
+        age(now, h, rr, rl, rt, rB, rS, rP, kind);
+    }
+
+    private void age(long now, int n, int[] red, int[] lit, int[] all, long[] B, long[] seen, long[] P, int kind) {
+        boolean[] fresh = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            int free = all[i] - lit[i];
+            boolean on = red[i] > free * 0.88f && red[i] > all[i] * 0.3f;
+            if (P[i] > 0 && (now - P[i] > PILLAR + 30 || on && lit[i] < all[i] * 0.15f)) {
+                P[i] = 0;
+                // пока тут стоял столб, под ним могла загореться новая зона
+                if (on && B[i] == 0) fresh[i] = true;
+            }
+            if (on) {
+                seen[i] = now;
+                if (B[i] == 0 && P[i] == 0) {
+                    B[i] = now;
+                }
+            } else if (B[i] > 0) {
+                long a = seen[i] - B[i];
+                if (a > 230 && now - seen[i] < 120) {
+                    if (now - B[i] > 300 && now - B[i] < 900) warn[kind] += Math.max(-40, Math.min(40, now - B[i] - warn[kind])) * 0.002f;
+                    P[i] = now;
+                    B[i] = 0;
+                } else if (now - seen[i] > 90) B[i] = 0;
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            if (!fresh[i]) continue;
+            long b = 0;
+            for (int e = 1; e < 26 && b == 0; e++) {
+                if (i - e >= 0 && B[i - e] > 0 && !fresh[i - e]) b = B[i - e];
+                else if (i + e < n && B[i + e] > 0 && !fresh[i + e]) b = B[i + e];
+            }
+            B[i] = b > 0 ? b : now - 110;
+        }
+    }
+
+    private boolean zoned() {
+        for (long v : cB) if (v > 0) return true;
+        for (long v : cP) if (v > 0) return true;
+        for (long v : rB) if (v > 0) return true;
+        for (long v : rP) if (v > 0) return true;
+        return false;
+    }
+
+    /** Цена стоять в точке p (от края рамки) через ms миллисекунд. */
+    private float zone(long now, float ms, float p, int n, long[] B, long[] P, int kind) {
+        float c = 0;
+        for (int i = Math.max(0, (int) ((p - 17) / S)); i < n && i * S < p + 17; i++) {
+            float d = Math.abs(i * S + 1 - p) - 1;
+            if (P[i] > 0 && now + ms < P[i] + PILLAR + 25) c = Math.max(c, d < 10.5f ? 100 : d < 12.5f ? 8 : 0.3f);
+            if (B[i] > 0) {
+                float t = now + ms - B[i] - warn[kind];
+                if (t > -55 && t < PILLAR + 25) c = Math.max(c, d < 10.5f ? 100 : d < 12.5f ? 8 : 0.3f);
+                else if (t <= -55 && d < 12) c = Math.max(c, t > -130 ? 12 : 0.9f);
+            }
+        }
+        return c;
     }
 
     private boolean same;
@@ -267,7 +380,14 @@ final class Bread {
         boolean was = hub;
         hub = false;
         grains.clear();
-        if (redCells >= 60) return;
+        if (redCells >= 60 || zoned()) {
+            form = false;
+            return;
+        }
+        if (formula()) {
+            hub = true;
+            return;
+        }
         float cx = (bx0 + bx1) / 2;
         // клубок: сплошное пятно по центру высоко над рамкой
         float best = 0, found = hubY;
@@ -331,6 +451,211 @@ final class Bread {
         split(cx);
     }
 
+    /** Спираль из записи боя: шесть лучей, каждые четыре кадра новая порция, повёрнутая на 7.5 градуса. Всё остальное - крошки со стороны. */
+    boolean form;
+    private static final float V = 200f / 30, GAP = V * 4, HUB = 93;
+    /** Угол (в радианах) луча у самого клубка, сдвиг колец, знак закрутки. */
+    float fa, fr;
+    /** Насколько верить одному кадру: формула точнее картинки. */
+    private static final float G = 0.12f;
+    private int fs = -1;
+    private long formAt;
+    /** Докуда долетела первая порция и где последняя. */
+    private float front, rear;
+    /** Посторонние крошки: x, y, vx, vy за кадр, сколько кадров видели, сколько не видели. */
+    private final List<float[]> free = new ArrayList<>();
+    private float[] bl = new float[0], b2 = bl;
+
+    private static float wrap(float v, float m) {
+        v %= m;
+        return v < 0 ? v + m : v;
+    }
+
+    private static final float ARM = (float) (Math.PI / 3), TWIST = (float) Math.toRadians(7.5) / GAP;
+
+    private boolean formula() {
+        // середины крошек: размываем и ищем вершины
+        int n = vw * vh;
+        if (bl.length != n) {
+            bl = new float[n];
+            b2 = new float[n];
+        }
+        for (int i = 0; i < n; i++) bl[i] = g[i] == SEEN ? 1 : 0;
+        for (int pass = 0; pass < 2; pass++) {
+            for (int y = 0; y < vh; y++) {
+                float a = 0;
+                for (int x = -3; x < vw; x++) {
+                    if (x + 3 < vw) a += bl[y * vw + x + 3];
+                    if (x - 4 >= 0) a -= bl[y * vw + x - 4];
+                    if (x >= 0) b2[y * vw + x] = a / 7;
+                }
+            }
+            for (int x = 0; x < vw; x++) {
+                float a = 0;
+                for (int y = -3; y < vh; y++) {
+                    if (y + 3 < vh) a += b2[(y + 3) * vw + x];
+                    if (y - 4 >= 0) a -= b2[(y - 4) * vw + x];
+                    if (y >= 0) bl[y * vw + x] = a / 7;
+                }
+            }
+        }
+        float mid = (bx0 + bx1) / 2, hy = by0 - HUB;
+        hubY = hy;
+        List<float[]> top = new ArrayList<>();
+        for (int y = 1; y < vh - 1; y++)
+            for (int x = 1; x < vw - 1; x++) {
+                float v = bl[y * vw + x];
+                if (v < 0.3f) continue;
+                boolean max = true;
+                for (int b = -4; b <= 4 && max; b++) for (int a = -4; a <= 4; a++) {
+                    int i = x + a, j = y + b;
+                    if (i < 0 || j < 0 || i >= vw || j >= vh || a == 0 && b == 0) continue;
+                    float o = bl[j * vw + i];
+                    if (o > v || o == v && (b < 0 || b == 0 && a < 0)) {
+                        max = false;
+                        break;
+                    }
+                }
+                if (!max) continue;
+                float qx = ox + (x + .5f) * S - mid, qy = oy + (y + .5f) * S - hy;
+                top.add(new float[]{qx, qy, (float) Math.hypot(qx, qy), (float) Math.atan2(qy, qx)});
+            }
+        int ticks = form ? Math.max(1, Math.round((tick - formAt) / 33f)) : 0;
+        formAt = tick;
+        float best = 0, ba = 0, br = 0, reach = 0, near = 999;
+        int bs = fs, use = 0;
+        for (float[] q : top) if (q[2] > 44) use++;
+        if (use >= 7)
+            for (int t = -1; t <= 1; t += 2) {
+                if (form && t != fs) continue;
+                float ax = 0, ay = 0, cx = 0, cy = 0;
+                for (float[] q : top) {
+                    if (q[2] < 44) continue;
+                    // пока спираль известна, чужие крошки в расчёт не берём
+                    if (form && off(q, ticks) > 15) continue;
+                    double a = (q[3] - t * TWIST * q[2]) * 6, c = q[2] / GAP * 2 * Math.PI;
+                    ax += Math.cos(a);
+                    ay += Math.sin(a);
+                    cx += Math.cos(c);
+                    cy += Math.sin(c);
+                }
+                float sc = ((float) Math.hypot(ax, ay) + 0.5f * (float) Math.hypot(cx, cy)) / (1.5f * use);
+                if (sc > best) {
+                    best = sc;
+                    bs = t;
+                    ba = (float) Math.atan2(ay, ax) / 6;
+                    br = (float) (Math.atan2(cy, cx) / 2 / Math.PI) * GAP;
+                }
+            }
+        hubFit = best;
+        if (!form) {
+            if (best < 0.72f) return false;
+            form = true;
+            fs = bs;
+            fa = ba;
+            fr = br;
+            front = 0;
+            rear = 0;
+            free.clear();
+        } else {
+            // формула идёт сама, картинка только подправляет
+            fa += -fs * TWIST * V * ticks;
+            fr += V * ticks;
+            front += V * ticks;
+            if (best > 0.45f) {
+                float e = wrap(ba - fa + ARM / 2, ARM) - ARM / 2, o = wrap(br - fr + GAP / 2, GAP) - GAP / 2;
+                fa += e * G;
+                fr += o * G;
+            }
+        }
+        fa = wrap(fa, ARM);
+        fr = wrap(fr, GAP);
+        List<float[]> odd = new ArrayList<>();
+        int ok = 0;
+        for (float[] q : top) {
+            if (q[2] < 38) continue;
+            if (off(q, 0) < 12) {
+                ok++;
+                reach = Math.max(reach, q[2]);
+                near = Math.min(near, q[2]);
+            } else odd.add(q);
+        }
+        front = Math.max(front, reach + 8);
+        rear = near > 66 && near < 900 ? near - 10 : 0;
+        if (ok < 5) {
+            form = false;
+            return false;
+        }
+        strangers(odd, ticks);
+        hubSpeed = 200;
+        hubTurn = 0;
+        return true;
+    }
+
+    /** Насколько крошка не на своём месте в узоре. */
+    private float off(float[] q, int ticks) {
+        float a0 = fa - fs * TWIST * V * ticks, r0 = fr + V * ticks;
+        float o = wrap(q[2] - r0 + GAP / 2, GAP) - GAP / 2;
+        float e = wrap(q[3] - fs * TWIST * (q[2] - o) - a0 + ARM / 2, ARM) - ARM / 2;
+        return (float) Math.hypot(o, e * q[2]);
+    }
+
+    /** Для симулятора: насколько узор мимо настоящей крошки - по радиусу и вбок. */
+    float[] miss(float x, float y) {
+        float qx = x - (bx0 + bx1) / 2, qy = y - (by0 - HUB), r = (float) Math.hypot(qx, qy), a = (float) Math.atan2(qy, qx);
+        float o = wrap(r - fr + GAP / 2, GAP) - GAP / 2, e = wrap(a - fs * TWIST * (r - o) - fa + ARM / 2, ARM) - ARM / 2;
+        return new float[]{o, e * r};
+    }
+
+    private void strangers(List<float[]> odd, int ticks) {
+        List<float[]> next = new ArrayList<>();
+        for (float[] o : free) {
+            float x = o[0] + o[2] * ticks, y = o[1] + o[3] * ticks, lim = o[4] > 1 ? 9 : 22;
+            float[] hit = null;
+            for (float[] q : odd) {
+                float d = (float) Math.hypot(q[0] - x, q[1] - y);
+                if (d < lim) {
+                    lim = d;
+                    hit = q;
+                }
+            }
+            if (hit != null) {
+                odd.remove(hit);
+                float vx = (hit[0] - o[0]) / Math.max(1, ticks), vy = (hit[1] - o[1]) / Math.max(1, ticks);
+                float k = o[4] > 1 ? 0.3f : 1;
+                next.add(new float[]{hit[0], hit[1], o[2] + (vx - o[2]) * k, o[3] + (vy - o[3]) * k, o[4] + 1, 0});
+            } else if (o[4] > 2 && o[5] < 14) next.add(new float[]{x, y, o[2], o[3], o[4], o[5] + 1});
+        }
+        for (float[] q : odd) next.add(new float[]{q[0], q[1], 0, 0, 1, 0});
+        free.clear();
+        free.addAll(next);
+    }
+
+    /** Штраф за крошки спирали на шаге k: считаем от середины крошки, как сама игра. */
+    private void spiral(int k, float[] c, int lx, int ly) {
+        float mid = (bx0 + bx1) / 2, hy = by0 - HUB;
+        float a0 = fa - fs * TWIST * V * k, r0 = wrap(fr + V * k, GAP);
+        for (float q = r0 + GAP; q < 330; q += GAP) {
+            if (q > front + V * k || rear > 0 && q < rear + V * k) continue;
+            for (int i = 0; i < 6; i++) {
+                float a = a0 + fs * TWIST * q + i * ARM;
+                blot(c, lx, ly, mid + q * (float) Math.cos(a), hy + q * (float) Math.sin(a));
+            }
+        }
+        for (float[] o : free) if (o[4] > 1 || k < 4) blot(c, lx, ly, mid + o[0] + o[2] * k, hy + o[1] + o[3] * k);
+    }
+
+    private void blot(float[] c, int lx, int ly, float x, float y) {
+        if (x < bx0 - 24 || x > bx1 + 24 || y < by0 - 24 || y > by1 + 24) return;
+        int i0 = Math.max(0, (int) ((x - 33 - px0) / stride) + lx - 1), i1 = Math.min(nx - 1, (int) ((x + 33 - px0) / stride) + lx + 1);
+        int j0 = Math.max(0, (int) ((y - 33 - py0) / stride) + ly - 1), j1 = Math.min(ny - 1, (int) ((y + 33 - py0) / stride) + ly + 1);
+        for (int j = j0; j <= j1; j++)
+            for (int i = i0; i <= i1; i++) {
+                float ex = clampX(px0 + (i - lx) * stride) - x, ey = clampY(py0 + (j - ly) * stride) - y, e = ex * ex + ey * ey;
+                if (e < 33 * 33) c[j * nx + i] += e < 20 * 20 ? 100 : e < 22 * 22 ? 40 : e < 27 * 27 ? 4 : 0.5f;
+            }
+    }
+
     /** Какая доля крошек была бы на своих местах несколько кадров назад, если они летят от точки (cx, cy) со скоростью v или кружатся со скоростью w. */
     private float fit(List<float[]> pts, float cx, float cy, float v, float w) {
         float hit = 0, all = 0, up = hubY - cy;
@@ -392,7 +717,7 @@ final class Bread {
         float cx = (bx0 + bx1) / 2;
         for (int k = 0; k <= STEPS; k++)
             {
-                float dt = latency + k * DT, cs = (float) Math.cos(hubTurn * dt), sn = (float) Math.sin(hubTurn * dt);
+                float dt = k * DT, cs = (float) Math.cos(hubTurn * dt), sn = (float) Math.sin(hubTurn * dt);
                 int[] m = hot[k];
                 for (float[] p : grains) {
                     float gx = p[2] - cx, gy = p[3] - hubY, r = (float) Math.hypot(gx, gy) + 1;
@@ -484,7 +809,8 @@ final class Bread {
         List<Thing> ghosts = new ArrayList<>();
         for (int i = 0; i < old.size(); i++) {
             Thing o = old.get(i);
-            if (gone[i] || !o.known || o.ghost > 12) continue;
+            boolean fly = Math.abs(Math.abs(o.vx) - 320) < 70 && Math.abs(o.vy) < 40 && (o.hn > 2 || o.ghost > 0);
+            if (gone[i] || !o.known || o.ghost > (fly ? 50 : 12)) continue;
             float mx = o.mx + o.vx * dt, my = o.my + o.vy * dt;
             int in = 0, lit = 0, all = 0;
             for (int q = 0; q < o.cells.length; q += 3) {
@@ -494,7 +820,7 @@ final class Bread {
                 in++;
                 if (g[y * vw + x] == SEEN) lit++;
             }
-            if (in < all * 0.4f || lit < in * 0.72f) continue;
+            if (in < all * 0.4f || lit < in * (fly ? 0.35f : 0.72f)) continue;
             Thing t = new Thing();
             t.cells = o.cells;
             t.big = o.big;
@@ -525,7 +851,7 @@ final class Bread {
                 if (t.used) continue;
                 int n = 0;
                 for (int c : t.cells) if (own[c]) n++;
-                if (n > t.n * 0.75f) things.remove(i);
+                if (n > t.n * 0.55f) things.remove(i);
             }
         }
         // 3. новые и только что появившиеся
@@ -553,9 +879,12 @@ final class Bread {
         float[] vx = new float[things.size()], vy = new float[things.size()];
         for (int i = 0; i < things.size(); i++) {
             Thing t = things.get(i);
-            float a = 0, b = 0, w = 0;
+            float a = 0, b = 0, w = 0, close = 1e9f;
+            if (!t.known) for (Thing o : things) if (o.known) close = Math.min(close, Math.abs(o.cx() - t.cx()));
             for (Thing o : things) {
                 if (!o.known || Math.abs(o.cx() - t.cx()) > 26 && Math.abs(o.cy() - t.cy()) > 26) continue;
+                // новичок летит вместе с ближайшим столбиком, а не «в среднем» со встречными
+                if (!t.known && Math.abs(o.cx() - t.cx()) > close + 1) continue;
                 if (t.known && Math.hypot(o.vx - t.vx, o.vy - t.vy) > 60) continue;
                 a += o.vx;
                 b += o.vy;
@@ -574,6 +903,10 @@ final class Bread {
             Thing t = things.get(i);
             t.vx = vx[i];
             t.vy = vy[i];
+            if (Math.abs(Math.abs(t.vx) - 320) < 45 && Math.abs(t.vy) < 45) {
+                t.vx = Math.signum(t.vx) * 320;
+                t.vy = 0;
+            }
             float sp = (float) Math.hypot(t.vx, t.vy);
             if (t.known && sp > 90 && sp < 900) usual += (sp - usual) * 0.05f;
             lane(t);
@@ -640,10 +973,6 @@ final class Bread {
     private final long[] ht = new long[HIST];
     private final int[] hk = new int[HIST];
     private int hn;
-    private final long[] ot = new long[128], oN = new long[128];
-    private final float[] oX = new float[128], oY = new float[128];
-    private int on;
-    private long fitAt;
 
     /** Что на самом деле нажато сейчас. Зовётся на каждом кадре и при каждой смене. */
     synchronized void pressed(long now, int k) {
@@ -662,67 +991,15 @@ final class Bread {
 
     static int dy(int k) { return ((k & D) != 0 ? 1 : 0) - ((k & U) != 0 ? 1 : 0); }
 
-    private void fit(long now) {
-        if (on < 20 || now - fitAt < 700) return;
-        fitAt = now;
-        int from = Math.max(1, on - 110);
-        float best = 1e9f, bs = speed, bl = latency, moved = 0, plain = 1e9f, pl = latency;
-        for (int l = 10; l <= 150; l += 10)
-            for (int s = 80; s <= 340; s += 10) {
-                float e = 0, m = 0;
-                for (int i = from; i < on; i++) {
-                    int a = (i - 1) % 128, b = i % 128;
-                    float d = (ot[b] - ot[a]) / 1000f;
-                    if (d > 0.09f || wall(oX[b], oY[b]) || wall(oX[a], oY[a])) continue;
-                    float px = 0, py = 0;
-                    for (int q = 0; q < 3; q++) {
-                        int k = at(oN[a] - l + (oN[b] - oN[a]) * (2 * q + 1) / 6);
-                        px += dx(k) * s * d / 3;
-                        py += dy(k) * s * d / 3;
-                    }
-                    float rx = oX[b] - oX[a], ry = oY[b] - oY[a];
-                    e += Math.abs(rx - px) + Math.abs(ry - py);
-                    m += Math.abs(rx) + Math.abs(ry);
-                }
-                if (s == 160 && e < plain) {
-                    plain = e;
-                    pl = l / 1000f;
-                }
-                if (e < best) {
-                    best = e;
-                    bs = s;
-                    bl = l / 1000f;
-                    moved = m;
-                }
-            }
-        // 160 - обычная скорость сердца в Deltarune: отходим от неё, только если записи явно против
-        if (plain < best * 1.25f + 12) {
-            best = plain;
-            bs = 160;
-            bl = pl;
-        }
-        // верим, только если сердце правда двигалось и наша модель это объясняет
-        if (moved < 120 || best > moved * 0.4f) return;
-        speed += (bs - speed) * 0.35f;
-        latency += (bl - latency) * 0.35f;
-    }
-
-    private boolean wall(float x, float y) {
-        return x < bx0 + HALF + 4 || x > bx1 - HALF - 4 || y < by0 + HALF + 4 || y > by1 - HALF - 4;
-    }
-
     // ------------------------------------------------------------------ план
 
     private static final int[] MOVES = {0, L, R, U, D, L | U, R | U, L | D, R | D};
     /** Клетка карты опасностей, точек. */
     private static final int Q = 2, PAD = 12;
     private int[][] hot = new int[STEPS + 1][0];
-    private int[] red = new int[0];
     private int mw, mh;
     private float px0, py0, stride;
     private int nx, ny;
-    private float[][] val = new float[STEPS + 1][0];
-    private float[] cell = new float[0];
 
     /** Один кадр: посмотреть и решить, какие стрелки держать. down - что нажато на самом деле. */
     int step(Frame f, long now, int down) {
@@ -735,32 +1012,29 @@ final class Bread {
         for (Thing t : things) wall |= t.x0 < bx0 && t.x1 > bx1 && t.y0 < by0 && t.y1 > by1 - 14;
         if (!hasBox || wall && !hub || now - soulAt > 260) {
             status = "жду атаку";
-            on = 0;
             if (!hasBox) old = new ArrayList<>();
             return keys = 0;
         }
-        if (hasSoul) {
-            ot[on % 128] = tick;
-            oN[on % 128] = now;
-            oX[on % 128] = sx;
-            oY[on++ % 128] = sy;
-            if (on > 100000) on = 128 + on % 128;
-            fit(now);
+        // где сердце окажется на следующем кадре: он уже не в нашей власти, игра доедет его по старым стрелкам
+        float st = speed * DT;
+        if (!hasSoul) {
+            sx = clampX(sx + dx(was) * st);
+            sy = clampY(sy + dy(was) * st);
         }
-        // где сердце будет, когда дойдёт следующее нажатие
-        float x = sx, y = sy;
-        long end = now + 1, t0 = soulAt - (long) (latency * 1000);
-        for (long t = t0; t < end; t += 5) {
-            int k = at(t);
-            x = clampX(x + dx(k) * speed * 0.005f);
-            y = clampY(y + dy(k) * speed * 0.005f);
-        }
+        was = down & 15;
+        seenAt = now;
+        float x = clampX(sx + dx(was) * st), y = clampY(sy + dy(was) * st);
         long n0 = System.nanoTime();
         keys = plan(x, y, down & 15);
-        planNs += System.nanoTime() - n0;
+        long ns = System.nanoTime() - n0;
+        planNs += ns;
+        spent = (int) ((System.nanoTime() - l0) / 1000);
+        if (hub && form) far = ns > 17_000_000 ? Math.max(40, far - 6) : Math.min(FAR, far + 1);
         status = danger < 1 ? "спокойно" : danger < 60 ? "уворот!" : "ой-ой";
         return keys;
     }
+
+    private int was;
 
     private float clampX(float x) { return Math.max(bx0 + HALF, Math.min(bx1 - HALF, x)); }
 
@@ -774,16 +1048,15 @@ final class Bread {
             if (hot[k].length != size) hot[k] = new int[size];
             else Arrays.fill(hot[k], 0);
         }
-        if (red.length != size) red = new int[size];
-        else Arrays.fill(red, 0);
+        boolean zoned = zoned();
 
-        if (hub) stampSwirl();
+        if (hub && !form) stampSwirl();
         for (Thing t : things) {
-            if (hub) break;
+            if (hub || zoned) break;
             // кусок держим на карте чуть дольше и рисуем чуть раньше: нажатия на телефоне дрожат на кадр
             for (int k = 0; k <= STEPS; k++)
                 for (int e = -1; e <= 1; e++) {
-                    float dt = latency + (k + e * 0.8f) * DT, sx = t.vx * dt, sy = t.vy * dt;
+                    float dt = (k + e * 0.8f) * DT, sx = t.vx * dt, sy = t.vy * dt;
                     // целиком мимо рамки - не рисуем
                     if (t.x1 + sx < bx0 - 20 || t.x0 + sx > bx1 + 20 || t.y1 + sy < by0 - 20 || t.y0 + sy > by1 + 20) continue;
                     int[] m = hot[k];
@@ -793,19 +1066,8 @@ final class Bread {
                         if (i >= 0 && j >= 0 && i < mw && j < mh) m[(j + 1) * (mw + 1) + i + 1] = 1;
                     }
                 }
-            if (t.lane != 0) {
-                float ax = t.x0 + 5, bx = t.x1 - 4, ay = t.y0 + 2, by = t.y1 - 2;
-                if (t.lane == D) by = by1 + 20;
-                if (t.lane == U) ay = by0 - 20;
-                if (t.lane == R) bx = bx1 + 20;
-                if (t.lane == L) ax = bx0 - 20;
-                for (float yy = ay; yy < by; yy += Q) for (float xx = ax; xx < bx; xx += Q) mark(xx, yy);
-            }
         }
-        if (redCells >= 60)
-            for (int i = 0; i < g.length; i++) if (g[i] == RED) mark(ox + (i % vw + .5f) * S, oy + (i / vw + .5f) * S);
         for (int k = 0; k <= STEPS; k++) sum(hot[k]);
-        sum(red);
 
         // спираль густая: с обычным запасом бот не видит в ней ни одной дырки
         NEAR = hub ? TIGHT : WIDE;
@@ -820,26 +1082,28 @@ final class Bread {
         nx = lx + Math.max(0, rx) + 1;
         ny = ly + Math.max(0, ry) + 1;
         int n = nx * ny;
-        for (int k = 0; k <= STEPS; k++) if (val[k].length < n) val[k] = new float[n];
-        if (cell.length < n) cell = new float[n];
         float cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
         xa = edges(xa, nx, lx, true, false);
         xb = edges(xb, nx, lx, true, true);
         ya = edges(ya, ny, ly, false, false);
         yb = edges(yb, ny, ly, false, true);
         float[] still = new float[n];
-        int ways = 0;
-        for (Thing t : things) ways |= t.lane;
+        // В столбиках и полосах следующая дырка всегда соседняя с прежней: держимся где стоим, а не бежим в середину.
+        int many = 0, tall = 0;
+        for (long b : cB) if (b > 0) many++;
+        for (long b : rB) if (b > 0) tall++;
+        if (many > 55) strip = 1;
+        else if (tall > 55) strip = 2;
+        else if (many + tall > 0) strip = 0;
+        boolean rain = false;
+        for (Thing t : things) rain |= Math.abs(t.vx) == 320 && t.h() < 210;
+        if (rain || hub) strip = 0;
+        if (strip == 1) cx = sx;
+        if (strip == 2 || rain && !hub) cy = sy;
         for (int j = 0; j < ny; j++)
             for (int i = 0; i < nx; i++) {
                 // без дела держимся ближе к середине: оттуда до любой дырки близко
                 float c = (Math.abs(clampX(x + (i - lx) * stride) - cx) + Math.abs(clampY(y + (j - ly) * stride) - cy)) * CENTER;
-                if (box(red, i, j, 2)) c += box(red, i, j, 0) ? 10 : box(red, i, j, 1) ? 3 : 0.4f;
-                // пока буханки падают, лучше быть дальше от них: там они позже
-                if ((ways & D) != 0) c += (ny - 1 - j) * 0.0015f;
-                if ((ways & U) != 0) c += j * 0.0015f;
-                if ((ways & R) != 0) c += (nx - 1 - i) * 0.0015f;
-                if ((ways & L) != 0) c += i * 0.0015f;
                 // по этому месту скоро что-то пролетит: лучше уйти сейчас, а не в последний кадр
                 for (int k = 2; k <= STEPS; k += 2)
                     if (box(hot[k], i, j, 2)) {
@@ -848,63 +1112,87 @@ final class Bread {
                     }
                 still[j * nx + i] = c;
             }
-        for (int k = STEPS; k >= 0; k--) {
-            float[] v = val[k], w = k < STEPS ? val[k + 1] : null;
-            // лучший из девяти соседей: сначала по строкам, потом по столбцам
-            if (w != null) for (int j = 0; j < ny; j++)
-                for (int i = 0, q = j * nx; i < nx; i++, q++) {
-                    float m = w[q];
-                    if (i > 0 && w[q - 1] < m) m = w[q - 1];
-                    if (i < nx - 1 && w[q + 1] < m) m = w[q + 1];
-                    cell[q] = m;
-                }
-            for (int j = 0; j < ny; j++)
-                for (int i = 0, q = j * nx; i < nx; i++, q++) {
-                    float c = still[q] + hit(hot[k], i, j);
-                    if (w != null) {
-                        float m = cell[q];
-                        if (j > 0 && cell[q - nx] < m) m = cell[q - nx];
-                        if (j < ny - 1 && cell[q + nx] < m) m = cell[q + nx];
-                        c += m;
-                    }
-                    v[q] = c;
-                }
+        int steps = hub && form ? far : STEPS;
+        int kind = 0, wide = 0;
+        boolean rows = false;
+        for (long b : cB) if (b > 0) wide++;
+        for (long b : rB) rows |= b > 0;
+        if (wide > 0 && wide < 28 && !rows) kind = 1;
+        for (int k = 0; k <= steps; k++) {
+            if (dangerAt[k].length < n) dangerAt[k] = new float[n];
+            float[] c = dangerAt[k];
+            Arrays.fill(c, 0, n, 0);
+            if (hub && form) spiral(k, c, lx, ly);
+            float[] col = new float[nx];
+            if (zoned) for (int i = 0; i < nx; i++) col[i] = zone(seenAt, k * 33.3f, clampX(x + (i - lx) * stride) - bx0, zw, cB, cP, kind);
+            for (int j = 0; j < ny; j++) {
+                float row = zoned ? zone(seenAt, k * 33.3f, clampY(y + (j - ly) * stride) - by0, zh, rB, rP, kind) : 0;
+                for (int i = 0, q = j * nx; i < nx; i++, q++) c[q] += still[q] + col[i] + row + (hub && form || zoned ? 0 : hit(hot[k], i, j));
+            }
         }
-        this.still = still;
-        // Первое действие - как на телефоне: смена стрелок стоит кадр простоя, и короче двух кадров нажимать нельзя.
-        float best = 1e9f;
-        int take = 0;
-        for (int m : MOVES) {
-            int i = lx, j = ly, k = 0;
-            float c = 0;
-            if (m != down) {
-                c += 0.3f;
-                // отпустить и нажать другое - иногда теряется кадр
-                if (down != 0) c += 0.15f + 0.5f * val0(0, i, j);
+        // Состояние - место сердца И нажатая сейчас стрелка. Каждый кадр сердце едет по старой стрелке, а новая
+        // включится к следующему кадру, но в трети случаев опоздает ещё на один (так в записях). Считаем это прямо в плане,
+        // чтобы бот не рассчитывал развернуться впритык.
+        if (to.length < n * 9) {
+            to = new int[n * 9];
+            va = new float[n * 9];
+            vb = new float[n * 9];
+            least = new float[n];
+        }
+        for (int a = 0; a < 9; a++) {
+            int mx = dx(MOVES[a]), my = dy(MOVES[a]);
+            for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++)
+                to[a * n + j * nx + i] = Math.max(0, Math.min(ny - 1, j + my)) * nx + Math.max(0, Math.min(nx - 1, i + mx));
+        }
+        float[] v = va, w = vb;
+        for (int a = 0; a < 9; a++) System.arraycopy(dangerAt[steps], 0, v, a * n, n);
+        for (int k = steps - 1; k >= 1; k--) {
+            float[] o = v;
+            v = w;
+            w = o;
+            System.arraycopy(w, 0, least, 0, n);
+            for (int a = 1; a < 9; a++) for (int q = 0, b = a * n; q < n; q++, b++) if (w[b] < least[q]) least[q] = w[b];
+            float[] c = dangerAt[k];
+            for (int a = 0; a < 9; a++) {
+                float late = a == 0 ? LATE0 : LATE;
+                for (int q = 0, b = a * n; q < n; q++, b++) {
+                    int e = to[b];
+                    float same = w[a * n + e], other = least[e] * (1 - late) + same * late + 0.12f;
+                    float h = c[q], rest = Math.min(same, other);
+                    v[b] = h + rest;
+                }
             }
-            for (int e = 0; e < 2; e++) {
-                c += val0(k++, i, j);
-                i = Math.max(0, Math.min(nx - 1, i + dx(m)));
-                j = Math.max(0, Math.min(ny - 1, j + dy(m)));
-            }
-            c += val[k][j * nx + i];
+        }
+        int home = ly * nx + lx, old = 0;
+        for (int a = 0; a < 9; a++) if (MOVES[a] == down) old = a;
+        float same = v[old * n + home], best = same, late = old == 0 ? LATE0 : LATE;
+        int take = down;
+        for (int a = 0; a < 9; a++) {
+            if (a == old) continue;
+            float c = v[a * n + home] * (1 - late) + same * late + 0.4f;
             if (c < best) {
                 best = c;
-                take = m;
+                take = MOVES[a];
             }
         }
         danger = best;
         return take;
     }
 
-    private float val0(int k, int i, int j) { return still[j * nx + i] + hit(hot[k], i, j); }
+    private static final float LATE0 = 0.25f, LATE = 0.38f;
+    private int[] to = new int[0];
+    private float[] va = new float[0], vb = va, least = va;
 
     private static final float CENTER = 0.012f;
     /** Радиусы: попадание, почти попадание, впритык, рядом. */
     private static final float[] WIDE = {7.5f, 9.5f, 12.5f, 17}, TIGHT = {3, 5, 7.5f, 11};
     private float[] NEAR = WIDE;
     private int[] xa = new int[0], xb = xa, ya = xa, yb = xa;
-    private float[] still;
+    private final float[][] dangerAt = new float[FAR + 1][0];
+    private long seenAt;
+    private int strip;
+    /** Если телефон не успевает, заглядываем не так далеко. */
+    int far = FAR;
 
     private int[] edges(int[] r, int n, int l, boolean hor, boolean far) {
         if (r.length < n * 4) r = new int[n * 4];
@@ -925,11 +1213,6 @@ final class Bread {
 
     private float hit(int[] m, int i, int j) {
         return !box(m, i, j, 3) ? 0 : !box(m, i, j, 2) ? 0.8f : !box(m, i, j, 1) ? 6 : box(m, i, j, 0) ? 100 : 40;
-    }
-
-    private void mark(float x, float y) {
-        int i = (int) Math.floor((x - bx0) / Q) + PAD, j = (int) Math.floor((y - by0) / Q) + PAD;
-        if (i >= 0 && j >= 0 && i < mw && j < mh) red[(j + 1) * (mw + 1) + i + 1] = 1;
     }
 
     private void sum(int[] m) {
@@ -955,8 +1238,10 @@ final class Bread {
         StringBuilder b = new StringBuilder();
         b.append(" b").append(Math.round(bx0)).append(',').append(Math.round(by0)).append(',').append(Math.round(bx1)).append(',').append(Math.round(by1));
         b.append(hasSoul ? " s" : " ?").append(sx).append(',').append(sy).append(" k").append(keys).append(" d").append(Math.round(danger));
-        b.append(" V").append(Math.round(speed)).append(" L").append(Math.round(latency * 1000)).append(" r").append(redCells).append(" T").append(tick);
+        b.append(" W").append(spent).append(" V").append(Math.round(speed)).append(" L").append(Math.round(latency * 1000)).append(" r").append(redCells).append(" T").append(tick);
         if (hub) b.append(" HUB").append(Math.round(hubY)).append(',').append(Math.round(hubSpeed)).append(',').append(Math.round(hubTurn * 100)).append(',').append(Math.round(hubFit * 100));
+        if (form) b.append(" F").append(Math.round(Math.toDegrees(fa))).append(',').append(Math.round(fr)).append(',').append(Math.round(front)).append(',').append(fs).append(',').append(free.size());
+        if (zoned()) b.append(" Z").append(Math.round(warn[0])).append(',').append(Math.round(warn[1]));
         if (things.size() > 6 && !same) mask(b);
         for (Thing t : things)
             b.append('|').append(Math.round(t.x0)).append(',').append(Math.round(t.x1)).append(',').append(Math.round(t.y0)).append(',').append(Math.round(t.y1))

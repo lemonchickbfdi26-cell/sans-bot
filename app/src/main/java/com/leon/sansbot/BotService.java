@@ -254,7 +254,7 @@ public class BotService extends AccessibilityService {
                     frames++;
                     if (now - lastUi > 500) {
                         final String t = bread.status + "\n" + Math.round(frames * 1000f / Math.max(1, now - lastUi)) + " к/с, "
-                                + Math.round(bread.latency * 1000) + " мс\nсердце " + Math.round(bread.speed) + "\nсбоев " + keys.cancels;
+                                + Math.round(bread.spent / 1000f) + " мс\nсердце " + Math.round(bread.speed) + "\nсбоев " + keys.cancels;
                         frames = 0;
                         lastUi = now;
                         ui.post(() -> {
